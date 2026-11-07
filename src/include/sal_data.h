@@ -173,6 +173,12 @@ typedef struct nfs41_cb_session_slot {
 enum {
 	session_bc_up = 0x01,
 	session_bc_fault = 0x02, /* not actually used anywhere */
+#ifdef USE_MACOS_QUIRKS
+	/* A backchannel was ever set up. Only recorded while
+	 * macOS_quirk_rebind_backchannel is set, and only it reads this.
+	 * @todo Remove once macOS is fixed. */
+	session_bc_wanted = 0x04,
+#endif
 };
 
 /**

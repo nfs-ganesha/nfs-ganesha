@@ -901,6 +901,11 @@ int nfs_rpc_create_chan_v41(SVCXPRT *xprt, nfs41_session_t *session,
 		goto out;
 	}
 
+#ifdef USE_MACOS_QUIRKS
+	/* @todo Remove once macOS is fixed. */
+	if (nfs_param.nfsv4_param.macos_quirk_rebind_backchannel)
+		atomic_set_uint32_t_bits(&session->flags, session_bc_wanted);
+#endif
 	atomic_set_uint32_t_bits(&session->flags, session_bc_up);
 
 out:
