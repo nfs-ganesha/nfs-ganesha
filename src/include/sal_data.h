@@ -796,6 +796,9 @@ struct nfs_client_id_t {
 	/* @todo Remove with the last macOS quirk. */
 	bool cid_macos; /*< The client gave apple.com as its implementation
 			    domain in EXCHANGE_ID */
+	/** Its first RECLAIM_COMPLETE is not counted toward lifting grace,
+	    and its reclaims are still accepted (macOS_quirk_late_reclaim) */
+	bool cid_reclaim_complete_uncounted;
 #endif
 
 	uint32_t curr_deleg_grants; /* current num of delegations owned by

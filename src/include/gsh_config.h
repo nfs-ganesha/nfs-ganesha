@@ -739,6 +739,11 @@ typedef struct nfs_version4_parameter {
 	    Settable with macOS_quirk_rebind_backchannel.
 	    @todo Remove once macOS is fixed. */
 	bool macos_quirk_rebind_backchannel;
+	/** Don't count a client's first RECLAIM_COMPLETE toward lifting
+	    grace, and accept its NFSv4.1 reclaims until its second.
+	    Settable with macOS_quirk_late_reclaim.
+	    @todo Remove once macOS is fixed. */
+	bool macos_quirk_late_reclaim;
 #endif
 	/** Whether to allow delegations. Defaults to false and settable
 	    with Delegations */

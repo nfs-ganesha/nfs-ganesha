@@ -101,6 +101,50 @@ static nfsstat4 open4_create_fh(compound_data_t *data,
 	return NFS4_OK;
 }
 
+#ifdef USE_MACOS_QUIRKS
+/**
+ * @brief Whether to accept a reclaim after the client's RECLAIM_COMPLETE
+ *
+ * A server restart drops the macOS client's connection. On reconnect,
+ * nfs_connect_setup() calls nfs4_create_clientid(nmp, R_SETUP), and
+ * nfs41_exchangeid(), finding its session gone, sends EXCHANGE_ID,
+ * CREATE_SESSION and, since R_RECOVER is not set, RECLAIM_COMPLETE. Only
+ * then does nfs_recover() reclaim the opens it held. RFC 8881 18.51.3 has
+ * those reclaims fail with NFS4ERR_NO_GRACE. macOS then reopens a plain
+ * open, but a file with byte-range locks ("can't reopen because of locks")
+ * or a deny-mode open is marked lost, and its locks are never reclaimed.
+ *
+ * With macOS_quirk_late_reclaim, nfs4_op_reclaim_complete() leaves that
+ * first RECLAIM_COMPLETE uncounted (cid_reclaim_complete_uncounted) until
+ * the one nfs_recover() sends when it is done, and we accept reclaims in
+ * between. The flag is only set for a client in the recovery records, and
+ * the server is still in grace (checked by the caller), so a client could
+ * have reclaimed all this anyway had it not sent the early
+ * RECLAIM_COMPLETE. Conflicts are checked as for any reclaim.
+ *
+ * @todo Remove once macOS is fixed.
+ *
+ * @param[in] clientid  The client reclaiming
+ *
+ * @return true to accept the reclaim.
+ */
+static bool late_reclaim_quirk(nfs_client_id_t *clientid)
+{
+	if (!clientid->cid_reclaim_complete_uncounted)
+		return false;
+
+	LogDebug(
+		COMPONENT_STATE,
+		"Accepting a reclaim after RECLAIM_COMPLETE (macOS_quirk_late_reclaim)");
+	return true;
+}
+#else
+static inline bool late_reclaim_quirk(nfs_client_id_t *clientid)
+{
+	return false;
+}
+#endif
+
 /**
  * @brief Validate claim type
  *
@@ -153,7 +197,8 @@ static nfsstat4 open4_validate_claim(compound_data_t *data,
 		want_grace = true;
 		if ((!clientid->cid_allow_reclaim && !fsal_grace_support) ||
 		    ((data->minorversion > 0) &&
-		     clientid->cid_cb.v41.cid_reclaim_complete))
+		     clientid->cid_cb.v41.cid_reclaim_complete &&
+		     !late_reclaim_quirk(clientid)))
 			status = NFS4ERR_NO_GRACE;
 		break;
 

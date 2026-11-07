@@ -611,6 +611,20 @@ macOS_quirk_rebind_backchannel(bool, default false)
     connection the SEQUENCE came on. Follows
     macOS_quirks_only_for_macOS_clients.
 
+macOS_quirk_late_reclaim(bool, default false)
+    Works around a macOS bug. After a server restart, macOS sends
+    RECLAIM_COMPLETE before it reclaims its state, so its reclaims get
+    NFS4ERR_NO_GRACE and it loses every file that held a byte-range lock or
+    a deny-mode open. When set, the first RECLAIM_COMPLETE of a client in
+    the recovery records is not counted toward ending grace early, and
+    until the client sends another (macOS does when it has reclaimed),
+    its NFSv4.1 OPEN with CLAIM_PREVIOUS is accepted while the server is
+    in its grace period. Lock reclaims are already accepted in that case.
+    The second RECLAIM_COMPLETE is counted, and still gets
+    NFS4ERR_COMPLETE_ALREADY. A client that never sends the second keeps
+    grace from ending early, so grace then lasts its full length. Follows
+    macOS_quirks_only_for_macOS_clients.
+
 Delegations(bool, default false)
     Whether to allow delegations.
 
