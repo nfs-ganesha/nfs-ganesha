@@ -331,6 +331,9 @@ NFSV4 {}
 	macOS_quirk_late_reclaim(bool, default false)
 		* macOS client workaround; see ganesha-core-config(8).
 
+	macOS_quirk_free_anonymous_stateid(bool, default false)
+		* macOS client workaround; see ganesha-core-config(8).
+
 	Delegations(bool, default false)
 
 	Deleg_Recall_Retry_Delay(uint32_t, range 0 to 10, default 1)
