@@ -640,6 +640,37 @@ macOS_quirk_free_anonymous_stateid(bool, default false)
 Delegations(bool, default false)
     Whether to allow delegations.
 
+Allow_Write_Lock_On_Read_Open(bool, default false)
+    Lets a client take an exclusive lock on a file it has opened read-only.
+
+    An exclusive lock (a "write lock" in NFS) only stops others from locking
+    the file. It does not let the client write. Writes through a read-only
+    open are still refused.
+
+    NFS clients turn flock() into a lock on the whole file, so an exclusive
+    flock() becomes a write lock. macOS allows an exclusive flock() on a file
+    opened read-only, and Microsoft Word for Mac relies on that. When the
+    lock is refused, Word opens the document read-only.
+
+    By default Ganesha refuses the lock, as POSIX does for fcntl() locks.
+    When this option is set, Ganesha grants the lock if the user has
+    permission to write the file and the export gives the client write
+    access.
+
+    The permission check is needed because POSIX only lets a program hold an
+    exclusive lock on a file it has opened for writing. To hold the lock,
+    Ganesha opens the file again for each lock state, read-write,
+    separately from the client's read-only open. That open only succeeds if
+    the user has permission to write the file.
+
+    The VFS, CEPH, GPFS, SaunaFS and LizardFS FSALs open the file this way.
+    FSAL_GLUSTER instead locks through the client's read-only open, so
+    Gluster may still refuse the lock. The MEM, RGW and PROXY_V4 FSALs
+    don't support locks.
+
+    RFC 8881 (section 18.10.4) leaves it to the server whether to grant
+    this lock.
+
 Deleg_Recall_Retry_Delay(uint32_t, range 0 to 10, default 1)
     Delay after which server will retry a recall in case of failures
 
