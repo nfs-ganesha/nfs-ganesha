@@ -37,6 +37,14 @@
 #include "FSAL/fsal_localfs.h"
 #include "FSAL/access_check.h"
 
+/*
+ * The longest name FSAL_VFS advertises (FATTR4_MAXNAME), in bytes. It is more
+ * than NAME_MAX (255) because some file systems take longer names, such as
+ * OpenZFS 2.3 and later with longname=on, which takes 1023 bytes. The file
+ * system still refuses a name longer than it takes.
+ */
+#define VFS_MAX_NAME_LEN 1024
+
 struct vfs_fsal_obj_handle;
 struct vfs_fsal_export;
 

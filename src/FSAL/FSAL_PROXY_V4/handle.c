@@ -1903,8 +1903,12 @@ static fsal_status_t proxyv4_do_readdir(struct proxyv4_obj_handle *ph,
 		struct fsal_obj_handle *handle;
 		enum fsal_dir_result cb_rc;
 
-		/* UTF8 name does not include trailing 0 */
-		if (e4->name.utf8string_len > MAXNAMLEN)
+		/* UTF8 name does not include trailing 0. PROXY_V4 advertises
+		 * fs_info.maxnamelen (1024) as its longest name, so a client
+		 * can create a name that long through us, and refusing it here
+		 * would make the whole directory fail to list.
+		 */
+		if (e4->name.utf8string_len > ph->obj.fsal->fs_info.maxnamelen)
 			return fsalstat(ERR_FSAL_SERVERFAULT, E2BIG);
 
 		if (proxyv4_fattr_to_attrs(&attrs, &e4->attrs, NULL))

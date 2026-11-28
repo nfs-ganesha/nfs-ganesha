@@ -1415,7 +1415,13 @@ out:
 #ifndef HAS_DOFF
 #define BUF_SIZE sizeof(struct dirent)
 #else
-#define BUF_SIZE 1024
+/*
+ * The size glibc's readdir() uses. vfs_readents() (getdents64() on Linux,
+ * getdirentries() on FreeBSD) fails with EINVAL if the next entry doesn't
+ * fit, so the buffer must also hold an entry with a name as long as
+ * FSAL_VFS advertises (VFS_MAX_NAME_LEN).
+ */
+#define BUF_SIZE 32768
 #endif
 /**
  * read_dirents

@@ -280,13 +280,39 @@ nfsstat4 nfs4_return_one_state(struct fsal_obj_handle *obj,
 
 nfsstat4 path_filter(const char *name, int scan);
 
+/**
+ * @brief The longest name a scan with these flags lets through
+ *
+ * A name in a directory (UTF8_SCAN_NOSLASH) may be as long as the current
+ * export's FSAL takes, which can be more than MAXNAMLEN (ZFS with longname=on
+ * takes 1023 bytes). The file system still refuses a name longer
+ * than its own limit, with ENAMETOOLONG. Other strings, and names checked
+ * with no export in the operation context, are held to MAXNAMLEN.
+ */
+static inline uint32_t nfs4_utf8string_max_len(int scan)
+{
+	struct fsal_export *exp;
+	uint32_t maxlen;
+
+	if (scan & UTF8_SCAN_PATH)
+		return MAXPATHLEN;
+
+	if (!(scan & UTF8_SCAN_NOSLASH) || op_ctx == NULL ||
+	    op_ctx->fsal_export == NULL)
+		return MAXNAMLEN;
+
+	exp = op_ctx->fsal_export;
+	maxlen = exp->exp_ops.fs_maxnamelen(exp);
+
+	return maxlen > MAXNAMLEN ? maxlen : MAXNAMLEN;
+}
+
 static inline nfsstat4 nfs4_utf8string_scan(const utf8string *input, int scan)
 {
 	if (input->utf8string_val == NULL || input->utf8string_len == 0)
 		return NFS4ERR_INVAL;
 
-	if (((scan & UTF8_SCAN_PATH) && input->utf8string_len > MAXPATHLEN) ||
-	    (!(scan & UTF8_SCAN_PATH) && input->utf8string_len > MAXNAMLEN))
+	if (input->utf8string_len > nfs4_utf8string_max_len(scan))
 		return NFS4ERR_NAMETOOLONG;
 
 	/* Nothing else to do */
