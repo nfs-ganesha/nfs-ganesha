@@ -137,6 +137,12 @@ bool nfs_compare_clientcred(nfs_client_cred_t *cred1, nfs_client_cred_t *cred2)
 	if (cred1->flavor != cred2->flavor)
 		return false;
 
+#ifdef USE_TRANSPORT_IDENTITY
+	/* A client ID belongs to the machine that made it */
+	if (!transport_id_equal(&cred1->transport, &cred2->transport))
+		return false;
+#endif
+
 	switch (cred1->flavor) {
 	case AUTH_UNIX:
 		if (cred1->auth_union.auth_unix.aup_uid !=
@@ -193,6 +199,27 @@ bool nfs_compare_clientcred(nfs_client_cred_t *cred1, nfs_client_cred_t *cred2)
 	return true;
 }
 
+#ifdef USE_TRANSPORT_IDENTITY
+bool nfs_client_transport_ok(nfs_client_id_t *clientid,
+			     const nfs_client_cred_t *cred, const char *what)
+{
+	const struct transport_id *own = &clientid->cid_credential.transport;
+
+	if (!transport_id_binding() ||
+	    transport_id_equal(own, &cred->transport))
+		return true;
+
+	LogEvent(COMPONENT_CLIENTID,
+		 "%s refused: client ID %" PRIx64
+		 " belongs to %s, but the call came from %s",
+		 what, clientid->cid_clientid,
+		 own->kind != TRANSPORT_ID_NONE ? own->id : "(no identity)",
+		 cred->transport.kind != TRANSPORT_ID_NONE ? cred->transport.id
+							   : "(no identity)");
+	return false;
+}
+#endif
+
 int nfs_rpc_req2client_cred(struct svc_req *req, nfs_client_cred_t *pcred)
 {
 	/* Structure for managing basic AUTH_UNIX authentication */
@@ -205,6 +232,9 @@ int nfs_rpc_req2client_cred(struct svc_req *req, nfs_client_cred_t *pcred)
 
 	pcred->length = req->rq_msg.cb_cred.oa_length;
 	pcred->flavor = req->rq_msg.cb_cred.oa_flavor;
+#ifdef USE_TRANSPORT_IDENTITY
+	transport_id_get(req->rq_xprt, &pcred->transport);
+#endif
 
 	switch (req->rq_msg.cb_cred.oa_flavor) {
 	case AUTH_NONE:

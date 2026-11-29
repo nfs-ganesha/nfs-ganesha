@@ -37,6 +37,7 @@
 #include "sal_functions.h"
 #include "nfs_proto_functions.h"
 #include "nfs_qos.h"
+#include "nfs_creds.h"
 
 #include "gsh_lttng/gsh_lttng.h"
 #if defined(USE_LTTNG) && !defined(LTTNG_PARSING)
@@ -86,6 +87,16 @@ enum nfs_req_result nfs4_op_destroy_session(struct nfs_argop4 *op,
 		res_DESTROY_SESSION4->dsr_status = NFS4ERR_BADSESSION;
 		return NFS_REQ_ERROR;
 	}
+
+#ifdef USE_TRANSPORT_IDENTITY
+	/* Refuse a session made from another machine as if it did not exist */
+	if (!nfs_client_transport_ok(session->clientid_record,
+				     &data->credential, "DESTROY_SESSION")) {
+		dec_session_ref(session);
+		res_DESTROY_SESSION4->dsr_status = NFS4ERR_BADSESSION;
+		return NFS_REQ_ERROR;
+	}
+#endif
 
 	/* DESTROY_SESSION MUST be invoked on a connection that is associated
 	 * with the session being destroyed

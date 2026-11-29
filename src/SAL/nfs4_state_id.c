@@ -61,6 +61,7 @@
 #include "sal_functions.h"
 #include "nfs_proto_tools.h"
 #include "city.h"
+#include "nfs_creds.h"
 
 #include "gsh_lttng/gsh_lttng.h"
 #if defined(USE_LTTNG) && !defined(LTTNG_PARSING)
@@ -1166,6 +1167,17 @@ nfsstat4 nfs4_check_stateid_acquire_state_lock(
 			goto failure;
 		}
 	}
+
+#ifdef USE_TRANSPORT_IDENTITY
+	/* Refuse a stateid of a client made from another machine as if it did
+	 * not exist
+	 */
+	pclientid = owner2->so_owner.so_nfs4_owner.so_clientrec;
+	if (!nfs_client_transport_ok(pclientid, &data->credential, tag)) {
+		status = NFS4ERR_BAD_STATEID;
+		goto failure;
+	}
+#endif
 
 	/* Now, if this lease is not already reserved, reserve it */
 	if (data->preserved_clientid !=

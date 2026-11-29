@@ -285,7 +285,17 @@ enum nfs_req_result nfs4_op_exchange_id(struct nfs_argop4 *op,
 					    &data->credential)) {
 			PTHREAD_MUTEX_lock(&conf->cid_mutex);
 			if (!valid_lease(conf, false) ||
-			    !client_id_has_state(conf)) {
+			    (!client_id_has_state(conf)
+#ifdef USE_TRANSPORT_IDENTITY
+			     /* A client made from another machine is only
+			      * replaced once its lease has ended, as
+			      * client_id_has_state() does not see NFSv4.1
+			      * opens and may say a live client has none.
+			      */
+			     && nfs_client_transport_ok(conf, &data->credential,
+							"EXCHANGE_ID")
+#endif
+				     )) {
 				PTHREAD_MUTEX_unlock(&conf->cid_mutex);
 
 				/* CASE 3, client collisions, old

@@ -579,6 +579,16 @@ int tailscale_init(void)
 		return -1;
 	}
 
+	/* NFSv4 state is bound to the node that made it, through the session
+	 * it is used in; NFSv3's locks and NFSv4.0's state have no session.
+	 */
+	if ((nfs_param.core_param.core_options & CORE_OPTION_NFSV3) != 0 ||
+	    (nfs_param.nfsv4_param.minor_versions & 1) != 0) {
+		LogCrit(COMPONENT_INIT,
+			"TAILSCALE serves only NFSv4.1 and later: set NFS_CORE_PARAM Protocols = 4 and NFSv4 Minor_Versions = 1, 2");
+		return -1;
+	}
+
 	if (strlen(tailscale_param.socket) >= sizeof(sun.sun_path)) {
 		LogCrit(COMPONENT_INIT, "TAILSCALE Socket %s is too long",
 			tailscale_param.socket);
@@ -651,6 +661,8 @@ struct tailscale_peer {
 	char ident[TS_MAX_IDENT];
 	/** The node's short name, sent as the AUTH_SYS machine name */
 	char node[MAX_MACHINE_NAME + 1];
+	/** The node's stable ID, which its NFSv4 state is bound to */
+	char stable_id[TRANSPORT_ID_MAX];
 	/** The map generation the credentials below are for, 0 for none */
 	uint64_t gen;
 	bool mapped;
@@ -1092,7 +1104,7 @@ static enum ts_whois_result ts_whois(struct tailscale_peer *peer,
 	char query[3 * sizeof(peer->addr)];
 	char path[sizeof(query) + 64];
 	char *reply = NULL;
-	const char *body, *name, *login;
+	const char *body, *name, *login, *sid;
 	json_error_t jerr;
 	json_t *root, *node, *tags, *tag;
 	struct in6_addr ip;
@@ -1159,6 +1171,20 @@ static enum ts_whois_result ts_whois(struct tailscale_peer *peer,
 		json_decref(root);
 		return TS_WHOIS_OTHER;
 	}
+
+	/* The node's NFSv4 state is bound to its stable ID, which stays the
+	 * same when its addresses or keys change.
+	 */
+	sid = json_string_value(json_object_get(node, "StableID"));
+	if (sid == NULL || sid[0] == '\0' ||
+	    strlen(sid) >= sizeof(peer->stable_id)) {
+		LogWarn(COMPONENT_DISPATCH,
+			"%s: tailscaled's whois reply has no usable StableID",
+			peer->addr);
+		json_decref(root);
+		return TS_WHOIS_ERROR;
+	}
+	strlcpy(peer->stable_id, sid, sizeof(peer->stable_id));
 
 	/* The short name: the first label of the node's MagicDNS name */
 	name = json_string_value(json_object_get(node, "Name"));
@@ -1510,4 +1536,20 @@ enum tailscale_verdict tailscale_authenticate(struct svc_req *req,
 
 	PTHREAD_MUTEX_unlock(&peer->lock);
 	return TAILSCALE_OK;
+}
+
+void tailscale_transport_id(SVCXPRT *xprt, struct transport_id *tid)
+{
+	xprt_custom_data_t *xd =
+		xprt != NULL ? (xprt_custom_data_t *)xprt->xp_u1 : NULL;
+	struct tailscale_peer *peer = xd != NULL ? xd->tailscale_peer : NULL;
+
+	if (peer == NULL)
+		return;
+	PTHREAD_MUTEX_lock(&peer->lock);
+	if (peer->state == TS_PEER_TAILNET) {
+		tid->kind = TRANSPORT_ID_TAILSCALE;
+		strlcpy(tid->id, peer->stable_id, sizeof(tid->id));
+	}
+	PTHREAD_MUTEX_unlock(&peer->lock);
 }

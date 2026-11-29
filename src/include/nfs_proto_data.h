@@ -51,6 +51,7 @@
 #include "nfsacl.h"
 #include "nsm.h"
 #include "cqos.h"
+#include "transport_identity.h"
 
 /* ------------------------------ Typedefs and structs----------------------- */
 
@@ -329,6 +330,10 @@ typedef struct nfs_client_cred__ {
 		struct authunix_parms auth_unix;
 		nfs_client_cred_gss_t auth_gss;
 	} auth_union;
+#ifdef USE_TRANSPORT_IDENTITY
+	/** The machine the call came from, as its transport vouches */
+	struct transport_id transport;
+#endif
 } nfs_client_cred_t;
 
 /**

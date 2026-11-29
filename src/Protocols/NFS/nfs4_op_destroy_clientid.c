@@ -37,6 +37,7 @@
 #include "sal_functions.h"
 #include "nfs_proto_functions.h"
 #include "nfs_core.h"
+#include "nfs_creds.h"
 
 #include "gsh_lttng/gsh_lttng.h"
 #if defined(USE_LTTNG) && !defined(LTTNG_PARSING)
@@ -147,6 +148,20 @@ enum nfs_req_result nfs4_op_destroy_clientid(struct nfs_argop4 *op,
 		 * We're done. */
 		goto cleanup;
 	}
+
+#ifdef USE_TRANSPORT_IDENTITY
+	/* Refuse a client ID made from another machine as if it did not
+	 * exist
+	 */
+	if ((conf != NULL && !nfs_client_transport_ok(conf, &data->credential,
+						      "DESTROY_CLIENTID")) ||
+	    (unconf != NULL &&
+	     !nfs_client_transport_ok(unconf, &data->credential,
+				      "DESTROY_CLIENTID"))) {
+		res_DESTROY_CLIENTID4->dcr_status = NFS4ERR_STALE_CLIENTID;
+		goto cleanup;
+	}
+#endif
 
 	if (conf) {
 		/* We MUST NOT destroy a clientid that has nfsv41 sessions or

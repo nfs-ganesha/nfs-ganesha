@@ -37,6 +37,7 @@
 #include "nfs_convert.h"
 #include "nfs_proto_tools.h"
 #include "nfs_proto_functions.h"
+#include "nfs_creds.h"
 
 #include "gsh_lttng/gsh_lttng.h"
 #if defined(USE_LTTNG) && !defined(LTTNG_PARSING)
@@ -235,6 +236,16 @@ enum nfs_req_result nfs4_op_sequence(struct nfs_argop4 *op,
 	}
 
 	/* session->refcount +1 */
+
+#ifdef USE_TRANSPORT_IDENTITY
+	/* Refuse a session made from another machine as if it did not exist */
+	if (!nfs_client_transport_ok(session->clientid_record,
+				     &data->credential, "SEQUENCE")) {
+		dec_session_ref(session);
+		res_SEQUENCE4->sr_status = NFS4ERR_BADSESSION;
+		return NFS_REQ_ERROR;
+	}
+#endif
 
 	LogDebug(COMPONENT_SESSIONS, "SEQUENCE session=%p", session);
 

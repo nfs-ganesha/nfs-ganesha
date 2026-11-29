@@ -523,6 +523,19 @@ them, is refused with AUTH_TOOWEAK before Ganesha looks at it, so no Kerberos
 context is set up either. Exports should have SecType = sys (or none); any krb5
 flavor in an export's SecType is never served.
 
+NFSv4 state is bound to the node that made it, by the node's stable ID, which
+stays the same when its addresses or keys change. A client ID, its sessions
+and its stateids can be used only from that node: from any other they are
+treated as if they did not exist (NFS4ERR_BADSESSION, NFS4ERR_STALE_CLIENTID,
+NFS4ERR_BAD_STATEID), even when both nodes map to the same user. A node that
+sends another's client owner gets NFS4ERR_CLID_INUSE until that client's lease
+runs out, so two machines need distinct client owners (on Linux, distinct host
+names or nfs4_unique_id). This is what SP4_MACH_CRED state protection gives,
+with the node as the machine credential, but enforced without the client asking
+for it. Only NFSv4.1 and later have sessions to tie state to, so Ganesha does
+not start unless NFS_CORE_PARAM has Protocols = 4 and NFSV4 has
+Minor_Versions = 1, 2 (or 1, or 2).
+
 The identity map is a JSON file::
 
     {

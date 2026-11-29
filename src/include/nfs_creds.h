@@ -42,6 +42,7 @@
 
 #include "fsal_types.h"
 #include "sal_data.h"
+#include "transport_identity.h"
 
 void init_credentials(void);
 void clean_credentials(void);
@@ -59,5 +60,16 @@ fsal_status_t nfs_access_op(struct fsal_obj_handle *hdl,
 bool nfs_compare_clientcred(nfs_client_cred_t *cred1, nfs_client_cred_t *cred2);
 
 int nfs_rpc_req2client_cred(struct svc_req *req, nfs_client_cred_t *pcred);
+
+#ifdef USE_TRANSPORT_IDENTITY
+/**
+ * @brief Whether a call may use a client ID's state.
+ *
+ * With NFSv4 state bound to transport identities, the call must come from the
+ * machine the client ID was made from. A refusal is logged.
+ */
+bool nfs_client_transport_ok(nfs_client_id_t *clientid,
+			     const nfs_client_cred_t *cred, const char *what);
+#endif
 
 #endif /* _NFS_CREDS_H */

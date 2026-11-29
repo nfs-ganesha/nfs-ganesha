@@ -106,6 +106,7 @@ SET(support_STAT_SRCS
    nfs4_fs_locations.c
    xprt_handler.c
    ip_utils.c
+   transport_identity.c
 )
 
 if(USE_TAILSCALE_IDENTITY)

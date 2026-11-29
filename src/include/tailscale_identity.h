@@ -40,6 +40,7 @@
 #include <stdint.h>
 #include "gsh_rpc.h"
 #include "config_parsing.h"
+#include "transport_identity.h"
 
 struct tailscale_param {
 	/** Map tailnet peers' identities to credentials */
@@ -86,6 +87,8 @@ bool tailscale_remote_addr_ok(SVCXPRT *xprt);
 enum tailscale_verdict tailscale_authenticate(struct svc_req *req,
 					      svc_req_fun_t resume,
 					      enum auth_stat *why);
+/** The tailnet node at the far end of xprt, by its stable ID */
+void tailscale_transport_id(SVCXPRT *xprt, struct transport_id *tid);
 
 #endif /* USE_TAILSCALE_IDENTITY */
 #endif /* TAILSCALE_IDENTITY_H */
