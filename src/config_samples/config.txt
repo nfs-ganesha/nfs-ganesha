@@ -1324,6 +1324,15 @@ VFS {}
 		* NFSv4 named attributes, stored as "user." extended
 		  attributes. Linux only; see ganesha-vfs-config(8).
 
+	notify_local_changes(bool, default false)
+		* Linux only. Watch cached directories with fanotify, and
+		  drop cached objects that other processes (Samba, a shell)
+		  change, so NFS clients see those changes at once. Needs
+		  Linux 5.13 or later. Each directory uses one fanotify
+		  mark, up to fs.fanotify.max_user_marks. Some container
+		  runtimes' seccomp profiles block fanotify_init; see
+		  ganesha-vfs-config(8).
+
 XFS {}
 ------
 
