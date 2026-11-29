@@ -64,6 +64,7 @@
 #include "xprt_handler.h"
 #include "connection_manager.h"
 #include "nfs_cluster_qos.h"
+#include "tailscale_identity.h"
 
 #include "gsh_lttng/gsh_lttng.h"
 #if defined(USE_LTTNG) && !defined(LTTNG_PARSING)
@@ -477,6 +478,10 @@ static enum xprt_stat nfs_rpc_dispatch_remote_addr_set_tcp(SVCXPRT *xprt)
 	LogInfo(COMPONENT_DISPATCH,
 		"fd %d: remote_address_is_set received for xprt %p. Remote address %s, HaProxy address %s",
 		xprt->xp_fd, xprt, remote_addr_str, proxy_addr_str);
+#ifdef USE_TAILSCALE_IDENTITY
+	if (!tailscale_remote_addr_ok(xprt))
+		return XPRT_DIED;
+#endif
 	if (connection_manager__connection_started(xprt) !=
 	    CONNECTION_MANAGER__CONNECTION_STARTED__ALLOW) {
 		LogWarn(COMPONENT_DISPATCH,
@@ -517,6 +522,11 @@ static enum xprt_stat nfs_rpc_dispatch_tcp_NFS(SVCXPRT *xprt)
 			  nfs_rpc_unref_user_data);
 
 	connection_manager__connection_init(xprt);
+
+#ifdef USE_TAILSCALE_IDENTITY
+	/* Ask tailscaled who the peer is while it sends its first call */
+	tailscale_peer_start(xprt);
+#endif
 
 	xprt->xp_dispatch.process_cb = nfs_rpc_valid_NFS;
 	xprt->xp_dispatch.remote_addr_set_cb =

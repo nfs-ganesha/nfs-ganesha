@@ -32,6 +32,7 @@
 #include "nfs_core.h"
 #include "sal_functions.h"
 #include "sal_metrics.h"
+#include "tailscale_identity.h"
 
 #include "gsh_xprt_tracepoint.h"
 #if defined(USE_LTTNG) && !defined(LTTNG_PARSING)
@@ -58,6 +59,10 @@ void init_custom_data_for_xprt(SVCXPRT *xprt)
 	PTHREAD_RWLOCK_init(&xprt_data->nfs41_sessions_holder.sessions_lock,
 			    NULL);
 	xprt_data->nfs41_sessions_holder.num_sessions = 0;
+#ifdef USE_TAILSCALE_IDENTITY
+	xprt_data->tailscale_peer =
+		tailscale_param.enable ? tailscale_peer_alloc() : NULL;
+#endif
 	xprt->xp_u1 = (void *)xprt_data;
 	xprt_data->status = ASSOCIATED_TO_XPRT;
 	sal_metrics__xprt_custom_data_status(ASSOCIATED_TO_XPRT);
@@ -312,6 +317,9 @@ void destroy_custom_data_for_destroyed_xprt(SVCXPRT *xprt)
 	assert(xprt_data->status == DISSOCIATED_FROM_XPRT);
 
 	PTHREAD_RWLOCK_destroy(&xprt_data->nfs41_sessions_holder.sessions_lock);
+#ifdef USE_TAILSCALE_IDENTITY
+	tailscale_peer_free(xprt_data->tailscale_peer);
+#endif
 	xprt_data->status = DESTROYED;
 	gsh_free(xprt_data, MEM_COMP_CLIENTID);
 	xprt->xp_u1 = NULL;

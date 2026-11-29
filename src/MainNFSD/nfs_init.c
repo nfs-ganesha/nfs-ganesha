@@ -43,6 +43,7 @@
 #include "config_parsing.h"
 #include "nfs4_acls.h"
 #include "nfs_rpc_callback.h"
+#include "tailscale_identity.h"
 #ifdef USE_DBUS
 #include "gsh_dbus.h"
 #endif
@@ -385,6 +386,13 @@ bool reread_config(void)
 			"No configuration file was specified for reloading log config.");
 		return false;
 	}
+
+#ifdef USE_TAILSCALE_IDENTITY
+	/* The identity map is reloaded whatever happens to the rest; the
+	 * TAILSCALE block itself is not.
+	 */
+	tailscale_reload_map();
+#endif
 
 	/* Create a memstream for parser+processing error messages */
 	if (!init_error_type(&err_type))
@@ -815,6 +823,19 @@ int nfs_set_param_from_conf(config_file_t parse_tree,
 			"Error while parsing NFSv4 specific configuration");
 		return -1;
 	}
+
+#ifdef USE_TAILSCALE_IDENTITY
+	/* Tailscale identity, which needs its identity map to start */
+	(void)load_config_from_parse(parse_tree, &tailscale_param_blk,
+				     &tailscale_param, true, err_type);
+	if (!config_error_is_harmless(err_type)) {
+		LogCrit(COMPONENT_INIT,
+			"Error while parsing TAILSCALE configuration");
+		return -1;
+	}
+	if (tailscale_init() != 0)
+		return -1;
+#endif
 	/* Use `domainname` from `nfsv4` config section, if it is not set under
 	 * `directory_services` section. Otherwise, ignore the `nfsv4` value.
 	 */
@@ -953,6 +974,9 @@ static void nfs_Start_threads(void)
 
 	LogEvent(COMPONENT_THREAD, "Starting delayed executor.");
 	delayed_start();
+#ifdef USE_TAILSCALE_IDENTITY
+	tailscale_start();
+#endif
 
 	/* Starting the thread dedicated to signal handling */
 	rc = PTHREAD_create(&sigmgr_thrid, &attr_thr, sigmgr_thread, NULL);

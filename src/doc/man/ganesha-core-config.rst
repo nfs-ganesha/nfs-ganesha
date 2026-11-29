@@ -483,6 +483,81 @@ Active_krb5(bool, default false)
     compiled in)
 
 
+TAILSCALE {}
+--------------------------------------------------------------------------------
+
+Only when Ganesha is built with USE_TAILSCALE_IDENTITY. Gives every call from
+a tailnet peer the uid, gid and groups that an identity map assigns to who
+owns the peer's node (or to its tags), as a kernel-mode tailscaled on the same
+host reports it, whatever credentials the client sent. AUTH_SYS then needs no
+trust in the client, as with Kerberos, but with the tailnet as the
+authenticator.
+
+With Tailscale identity on, Ganesha serves only the tailnet. Interface_Name in
+NFS_CORE_PARAM must be set to the tailscale interface (usually tailscale0), or
+Ganesha does not start: that binds its TCP listeners to the interface, so a
+connection's address is that of the node at the other end, which WireGuard
+vouches for. Before identifying its first peer, Ganesha checks that the
+interface carries one of the addresses tailscaled gives this node, and refuses
+every call until it does. Every call from anything but a tailnet peer is
+refused with AUTH_TOOWEAK, whatever its credentials, and so are calls over UDP,
+whose sender cannot be checked, and to programs other than NFS (MOUNT, NLM and
+RQUOTA, so NFSv3 cannot be used). Connections through HAProxy are closed, since
+tailscaled can vouch only for the address a connection comes from. NULL calls
+are always answered.
+
+When a TCP connection is accepted, tailscaled's LocalAPI is asked whois about
+the peer's address, away from the worker threads; calls that come before it
+answers wait for it. The answer holds for the life of the connection. Calls
+from a peer whose identity is not in the map are refused with AUTH_TOOWEAK. If
+tailscaled cannot be asked, the connection is closed so the client retries.
+
+A peer is trusted only as a node of this tailnet whose own address it has.
+Nodes shared in from other tailnets are refused, as their tags are their own
+tailnet's, and so is an address that tailscaled knows only as one it proxied
+for a node, as with userspace networking.
+
+The tailnet is the only authenticator. Only AUTH_NONE and AUTH_SYS calls are
+served, with their credentials replaced; every other flavor, RPCSEC_GSS among
+them, is refused with AUTH_TOOWEAK before Ganesha looks at it, so no Kerberos
+context is set up either. Exports should have SecType = sys (or none); any krb5
+flavor in an export's SecType is never served.
+
+The identity map is a JSON file::
+
+    {
+      "users": [
+        {"name": "alice", "uid": 1001, "gid": 1001,
+         "identities": ["alice@example.com"]},
+        {"name": "backup", "uid": 1100, "gid": 1100,
+         "identities": ["tag:backup"]}
+      ],
+      "groups": [
+        {"name": "backups", "gid": 2001, "members": ["alice", "backup"]}
+      ]
+    }
+
+A node owned by a user is known by the owner's login name, a tagged node by
+its tags, tried in order. uid 0 and gid 0 are refused, and a user can be in at
+most 16 groups. A map that fails to load is reported and the previous one kept.
+
+Enable(bool, default false)
+    Map tailnet peers' identities to credentials.
+
+Socket(path, default "/var/run/tailscale/tailscaled.sock")
+    tailscaled's LocalAPI socket.
+
+Identity_Map(path, default "/etc/ganesha/tailscale-users.json")
+    The identity map. Reloaded on SIGHUP and when it changes; the rest of this
+    block is read only at startup.
+
+Reload_Interval(uint32, range 0 to 86400, default 30)
+    Seconds between checks of the identity map for changes; 0 for none.
+
+Whois_Timeout(uint32, range 1 to 60, default 5)
+    Seconds to wait for tailscaled.
+
+
 DIRECTORY_SERVICES {}
 --------------------------------------------------------------------------------
 

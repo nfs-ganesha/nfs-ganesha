@@ -338,6 +338,10 @@ goption(USE_GRPC "enable gRPC protocol support" OFF)
 # on in the config.
 option(USE_MACOS_QUIRKS "build workarounds for macOS NFS client bugs" OFF)
 
+# Tailnet identity in place of AUTH_SYS credentials, from a kernel-mode
+# tailscaled on the same host. Needs jansson; ganesha.conf must turn it on.
+option(USE_TAILSCALE_IDENTITY "build Tailscale identity support" OFF)
+
 goption(USE_NFSIDMAP "Use of libnfsidmap for name resolution" ON)
 option(ENABLE_ERROR_INJECTION "enable error injection" OFF)
 goption(ENABLE_VFS_POSIX_ACL "Enable NFSv4 to POSIX ACL mapping for VFS" OFF)
@@ -1093,6 +1097,17 @@ if(USE_CUNIT)
   endif (CUNIT_FOUND)
 endif(USE_CUNIT)
 
+if(USE_TAILSCALE_IDENTITY)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(JANSSON jansson)
+  if(NOT JANSSON_FOUND)
+    message(FATAL_ERROR "USE_TAILSCALE_IDENTITY needs jansson (libjansson-dev, jansson-devel)")
+  endif(NOT JANSSON_FOUND)
+  include_directories(${JANSSON_INCLUDE_DIRS})
+  link_directories(${JANSSON_LIBRARY_DIRS})
+  set(SYSTEM_LIBRARIES ${JANSSON_LIBRARIES} ${SYSTEM_LIBRARIES})
+endif(USE_TAILSCALE_IDENTITY)
+
 gopt_test(_MSPAC_SUPPORT)
 if(_MSPAC_SUPPORT)
   find_package(WBclient ${_MSPAC_SUPPORT_REQUIRED})
@@ -1587,6 +1602,7 @@ message(STATUS "USE_DBUS = ${USE_DBUS}")
 message(STATUS "USE_GRPC = ${USE_GRPC}")
 message(STATUS "USE_CB_SIMULATOR = ${USE_CB_SIMULATOR}")
 message(STATUS "USE_MACOS_QUIRKS = ${USE_MACOS_QUIRKS}")
+message(STATUS "USE_TAILSCALE_IDENTITY = ${USE_TAILSCALE_IDENTITY}")
 message(STATUS "USE_BTRFSUTIL = ${USE_BTRFSUTIL}")
 message(STATUS "USE_NFSIDMAP = ${USE_NFSIDMAP}")
 message(STATUS "USE_RELATIVE_FILE_PATHS_IN_LOGS = ${USE_RELATIVE_FILE_PATHS_IN_LOGS}")

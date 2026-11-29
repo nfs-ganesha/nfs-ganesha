@@ -3,6 +3,7 @@ The following config blocks exist:
 NFS_CORE_PARAM {}
 NFS_IP_NAME {}
 NFS_KRB5 {}
+TAILSCALE {}
 NFSV4 {}
 EXPORT_DEFAULTS {}
 EXPORT_DEFAULTS { CLIENT  {} }
@@ -292,6 +293,21 @@ NFS_KRB5 {}
 	CCacheDir(path, default "/var/run/ganesha")
 
 	Active_krb5(bool, default true)
+
+TAILSCALE {}
+------------
+
+	Only when built with USE_TAILSCALE_IDENTITY.
+
+	Enable(bool, default false)
+
+	Socket(path, default "/var/run/tailscale/tailscaled.sock")
+
+	Identity_Map(path, default "/etc/ganesha/tailscale-users.json")
+
+	Reload_Interval(uint32, range 0 to 86400, default 30)
+
+	Whois_Timeout(uint32, range 1 to 60, default 5)
 
 
 NFSV4 {}

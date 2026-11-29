@@ -61,6 +61,7 @@
 #include "export_mgr.h"
 #include "server_stats.h"
 #include "uid2grp.h"
+#include "tailscale_identity.h"
 
 #include "gsh_lttng/gsh_lttng.h"
 #if defined(USE_LTTNG) && !defined(LTTNG_PARSING)
@@ -848,15 +849,45 @@ enum nfs_req_result process_dupreq(nfs_request_t *reqdata,
 	return NFS_REQ_OK;
 }
 
+/** Where nfs_rpc_process_request_at() takes a call up */
+enum nfs_req_entry {
+	NFS_REQ_ENTRY_NEW, /**< a new call */
+	NFS_REQ_ENTRY_DRC_RETRY, /**< a dupe coming back in after the DRC
+				      suspended it */
+#ifdef USE_TAILSCALE_IDENTITY
+	NFS_REQ_ENTRY_TAILSCALE, /**< resumed once its peer's tailnet
+				      identity is known */
+#endif
+};
+
+static enum xprt_stat nfs_rpc_process_request_at(nfs_request_t *reqdata,
+						 enum nfs_req_entry entry);
+
 /**
  * @brief Main RPC dispatcher routine
  *
  * @param[in,out] reqdata	NFS request
  * @param[in]     retry         True if a dupe request is coming back in
- *
  */
 static enum xprt_stat nfs_rpc_process_request(nfs_request_t *reqdata,
 					      bool retry)
+{
+	return nfs_rpc_process_request_at(
+		reqdata, retry ? NFS_REQ_ENTRY_DRC_RETRY : NFS_REQ_ENTRY_NEW);
+}
+
+#ifdef USE_TAILSCALE_IDENTITY
+/** Resumes a call that waited for its peer's tailnet identity. */
+static enum xprt_stat nfs_rpc_tailscale_resume(struct svc_req *req)
+{
+	nfs_request_t *reqdata = container_of(req, nfs_request_t, svc);
+
+	return nfs_rpc_process_request_at(reqdata, NFS_REQ_ENTRY_TAILSCALE);
+}
+#endif
+
+static enum xprt_stat nfs_rpc_process_request_at(nfs_request_t *reqdata,
+						 enum nfs_req_entry entry)
 {
 	const char *client_ip = "<unknown client>";
 	const char *progname = "unknown";
@@ -873,8 +904,12 @@ static enum xprt_stat nfs_rpc_process_request(nfs_request_t *reqdata,
 #endif /* _USE_NFS3 */
 	bool no_dispatch = false;
 
-	if (retry)
+	if (entry == NFS_REQ_ENTRY_DRC_RETRY)
 		goto retry_after_drc_suspend;
+#ifdef USE_TAILSCALE_IDENTITY
+	if (entry == NFS_REQ_ENTRY_TAILSCALE)
+		goto tailscale_resume;
+#endif
 
 	GSH_AUTO_TRACEPOINT(nfs_rpc, start, TRACE_INFO,
 			    "Rpc start. request: {}", reqdata);
@@ -912,6 +947,16 @@ static enum xprt_stat nfs_rpc_process_request(nfs_request_t *reqdata,
 	 * GSSAPI. It should not be processed by the worker and SVC_STAT
 	 * should be returned to the dispatcher.
 	 */
+#ifdef USE_TAILSCALE_IDENTITY
+	/* With Tailscale identity the tailnet is the only authenticator.
+	 * Refuse every other flavor before ntirpc acts on it: it would set
+	 * up an RPCSEC_GSS context, and answer for it, by itself.
+	 */
+	if (tailscale_param.enable &&
+	    !tailscale_flavor_ok(reqdata->svc.rq_msg.cb_cred.oa_flavor))
+		return svcerr_auth(&reqdata->svc, AUTH_TOOWEAK);
+#endif
+
 	auth_rc = svc_auth_authenticate(&reqdata->svc, &no_dispatch);
 
 #ifdef USE_TLS
@@ -1026,6 +1071,30 @@ static enum xprt_stat nfs_rpc_process_request(nfs_request_t *reqdata,
 		return SVC_STAT(xprt);
 #endif
 	}
+
+#ifdef USE_TAILSCALE_IDENTITY
+tailscale_resume:
+	if (tailscale_param.enable) {
+		/* Replace the call's credential with its peer's tailnet
+		 * identity, or refuse it.
+		 */
+		switch (tailscale_authenticate(
+			&reqdata->svc, nfs_rpc_tailscale_resume, &auth_rc)) {
+		case TAILSCALE_OK:
+			break;
+		case TAILSCALE_WAIT:
+			/* Resumed, on another thread maybe already, at
+			 * tailscale_resume: don't touch the request.
+			 */
+			return XPRT_SUSPEND;
+		case TAILSCALE_DROP:
+			SVC_DESTROY(xprt);
+			return XPRT_DESTROYED;
+		case TAILSCALE_REFUSE:
+			return svcerr_auth(&reqdata->svc, auth_rc);
+		}
+	}
+#endif
 
 	/*
 	 * Extract RPC argument.

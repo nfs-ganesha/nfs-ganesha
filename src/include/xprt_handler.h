@@ -58,6 +58,10 @@ typedef struct xprt_custom_data {
 	nfs41_sessions_holder_t nfs41_sessions_holder;
 	xprt_custom_data_status_t status;
 	connection_manager__connection_t managed_connection;
+#ifdef USE_TAILSCALE_IDENTITY
+	/* The peer's tailnet identity, or NULL with Tailscale identity off */
+	struct tailscale_peer *tailscale_peer;
+#endif
 } xprt_custom_data_t;
 
 void init_custom_data_for_xprt(SVCXPRT *);

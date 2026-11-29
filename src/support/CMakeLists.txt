@@ -108,6 +108,13 @@ SET(support_STAT_SRCS
    ip_utils.c
 )
 
+if(USE_TAILSCALE_IDENTITY)
+  set(support_STAT_SRCS
+    ${support_STAT_SRCS}
+    tailscale_identity.c
+    )
+endif(USE_TAILSCALE_IDENTITY)
+
 if(ERROR_INJECTION)
   set(support_STAT_SRCS
     ${support_STAT_SRCS}
