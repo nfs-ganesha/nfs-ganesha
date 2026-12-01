@@ -382,12 +382,11 @@ ceph_fsal_mkdir(struct fsal_obj_handle *dir_hdl, const char *name,
 
 #ifdef CEPHFS_POSIX_ACL
 	/* If the parent directory has a default POSIX ACL with named
-	 * user/group entries (indicated by the presence of a mask entry),
-	 * use mode 0777 for the mkdir syscall.  CephFS intersects the
-	 * inherited mask with the new directory's group permission bits,
-	 * so a restrictive unix_mode (e.g. 0755 from umask 022) would
-	 * clip the mask to r-x and suppress write for named users/groups
-	 * default ACL.
+	 * user/group entries use mode 0777 for the mkdir syscall.
+	 * CephFS intersects the inherited mask with the new directory's group
+	 * permission bits, so a restrictive unix_mode (e.g. 0755 from umask
+	 * 022) would clip the mask to r-x and suppress write for named
+	 * users/groups default ACL.
 	 */
 	{
 		acl_t def_acl = NULL;
@@ -396,8 +395,8 @@ ceph_fsal_mkdir(struct fsal_obj_handle *dir_hdl, const char *name,
 		acl_rc = ceph_get_posix_acl(export, dir, ACL_EA_DEFAULT,
 					    &def_acl);
 		if (acl_rc >= 0 && def_acl != NULL) {
-			if (find_entry(def_acl, ACL_MASK, 0) != NULL)
-				unix_mode = 0777;
+			/* valid default ACLs, use mode 0777 */
+			unix_mode = 0777;
 			acl_free((void *)def_acl);
 		}
 	}
