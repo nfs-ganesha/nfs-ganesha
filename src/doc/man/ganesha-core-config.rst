@@ -234,6 +234,24 @@ mount_path_pseudo(bool, default false)
     able to change this on config reload, unfortunately, at the moment it
     is NOT changeable on config reload. A restart is necessary to change this.
 
+Allow_Shared_Export_Root(bool, default false)
+    Whether exports with different Path values may resolve to the same
+    root directory (for example, two paths that are bind mounts of the same
+    directory). Such exports share the same cache entries, so client
+    operations may be applied to the wrong export.
+
+    By default such an export is rejected: it is not created at startup and
+    add export, update export and config reload fail for it. Setting this
+    option to true allows such exports, as older releases did, and only
+    logs an informational message. It is intended as a temporary measure
+    while fixing the export configuration.
+
+    Exports with the same Path (for example, exported more than once with
+    different Pseudo or Tag) are always allowed.
+
+    This option is NOT changeable on config reload. A restart is necessary
+    to change this.
+
 Dbus_Name_Prefix
     DBus name prefix. Required if one wants to run multiple ganesha instances on
     single host. The prefix should be different for every ganesha instance. If

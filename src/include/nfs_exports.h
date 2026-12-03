@@ -266,7 +266,8 @@ static inline void export_check_access(void)
 
 bool export_check_security(struct svc_req *req);
 
-int init_export_root(struct gsh_export *exp);
+int init_export_root(struct gsh_export *exp, void *node,
+		     struct config_error_type *err_type);
 
 fsal_status_t nfs_export_get_root_entry(struct gsh_export *exp,
 					struct fsal_obj_handle **obj);

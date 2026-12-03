@@ -204,6 +204,19 @@ Path (required)
     access the first export configured. To access other exports the
     Tag option would need to be used.
 
+    Exports with different Path values must not resolve to the same
+    directory. Such an export is rejected unless the core option
+    Allow_Shared_Export_Root is set true.
+
+    This can happen with two paths that are bind mounts of the same
+    directory. It can also happen on GPFS when a fileset is unlinked from
+    an exported junction path without removing the export, and is then
+    linked at another path that is also exported: both exports resolve to
+    the root directory of the fileset. Since the root object of an export
+    is not looked up again until restart, the first export keeps serving
+    that fileset even after the links are corrected. Remove the export
+    before unlinking or relinking the fileset behind it.
+
     This option is NOT dynamically updateable since it fundamentally changes
     the export. To change the path exported, export_id should be changed also.
 

@@ -1865,7 +1865,7 @@ static int export_commit_common(void *node, void *link_mem, void *self_struct,
 
 	if (commit_type != initial_export) {
 		/* add_export or update_export with new export_id. */
-		int rc = init_export_root(export);
+		int rc = init_export_root(export, node, err_type);
 
 		if (rc) {
 			switch (rc) {
@@ -3458,7 +3458,7 @@ static bool init_export_cb(struct gsh_export *exp, void *state)
 {
 	struct glist_head *errlist = state;
 
-	if (init_export_root(exp)) {
+	if (init_export_root(exp, NULL, NULL)) {
 		glist_del(&exp->exp_list);
 		glist_add(errlist, &exp->exp_list);
 	}
@@ -3565,16 +3565,112 @@ static void set_fs_max_rdwr_size(struct gsh_export *export, uint64_t maxread,
 }
 
 /**
+ * @brief Reject an export whose root object is already the root of another
+ *        export with a different path.
+ *
+ * Exports with distinct paths that resolve to the same FSAL root object
+ * (e.g. via bind mounts) share the same MDCACHE entry, so client
+ * operations could be applied to the wrong export. Exports that use the
+ * same path (e.g. RO/RW aliases) are allowed. If the core option
+ * Allow_Shared_Export_Root is set, the conflict is only logged at NIV_INFO.
+ *
+ * Export add/update/reload are serialized by EXPORT_ADMIN_LOCK and startup
+ * initializes exports sequentially, so the result cannot go stale before
+ * the export is added to the root object's export_roots list.
+ *
+ * @note obj->state_hdl must be valid, as for the rest of init_export_root().
+ *
+ * @param[in]     export    The export being initialized
+ * @param[in]     obj       The resolved root FSAL object handle
+ * @param[in]     curr_path Full path of the current export
+ * @param[in]     node      Config parser node (NULL during startup)
+ * @param[in,out] err_type  Config error accumulator (NULL during startup)
+ *
+ * @return 0 if no conflict (or conflict allowed), EINVAL if another export
+ *         with a different path already uses this root object.
+ */
+static int check_shared_export_root(struct gsh_export *export,
+				    struct fsal_obj_handle *obj,
+				    const char *curr_path, void *node,
+				    struct config_error_type *err_type)
+{
+	struct glist_head *glist;
+	struct gsh_export *other_exp;
+	bool allow = nfs_param.core_param.allow_shared_export_root;
+	int rc = 0;
+
+	PTHREAD_RWLOCK_rdlock(&obj->state_hdl->jct_lock);
+
+	glist_for_each(glist, &obj->state_hdl->dir.export_roots) {
+		struct gsh_refstr *ref_other_path = NULL;
+		struct gsh_refstr *other_path;
+
+		other_exp =
+			glist_entry(glist, struct gsh_export, exp_root_list);
+		if (other_exp == export)
+			continue;
+
+		rcu_read_lock();
+		other_path = rcu_dereference(other_exp->fullpath);
+		if (other_path != NULL)
+			ref_other_path = gsh_refstr_get(other_path);
+		rcu_read_unlock();
+
+		if (ref_other_path == NULL)
+			continue;
+
+		if (strcmp(ref_other_path->gr_val, curr_path) != 0) {
+			const char *res =
+				allow ? "allowed by Allow_Shared_Export_Root"
+				      : "rejected";
+
+			LogAtLevel(
+				COMPONENT_EXPORT, allow ? NIV_INFO : NIV_CRIT,
+				"Root object (fileid: %" PRIu64
+				", FSAL: %s) of Export %u (path: '%s') is already the root of Export %u (path: '%s'): %s",
+				obj->fileid, obj->fsal->name, export->export_id,
+				curr_path, other_exp->export_id,
+				ref_other_path->gr_val, res);
+
+			if (err_type != NULL) {
+				config_proc_error(
+					node, err_type,
+					"Root object (fileid: %" PRIu64
+					", FSAL: %s) of Export %u (path: '%s') is already the root of Export %u (path: '%s'): %s",
+					obj->fileid, obj->fsal->name,
+					export->export_id, curr_path,
+					other_exp->export_id,
+					ref_other_path->gr_val, res);
+			}
+
+			if (!allow)
+				rc = EINVAL;
+		}
+		gsh_refstr_put(ref_other_path);
+
+		if (rc != 0)
+			break;
+	}
+
+	PTHREAD_RWLOCK_unlock(&obj->state_hdl->jct_lock);
+
+	return rc;
+}
+
+/**
  * @brief Initialize the root object for an export.
  *
  * Assumes being called with the export_by_id.lock held.
  *
- * @param exp [IN] the export
+ * @param[in]     export   The export to initialize root object for
+ * @param[in]     node     Config parser node (NULL during startup)
+ * @param[in,out] err_type Config error accumulator (NULL during startup)
  *
- * @return 0 if successful otherwise err.
+ * @return 0 if successful, otherwise error code (e.g. EINVAL, EFAULT).
  */
 
-int init_export_root(struct gsh_export *export)
+int init_export_root(struct gsh_export *export, void *node,
+		     struct config_error_type *err_type)
 {
 	fsal_status_t fsal_status;
 	struct fsal_obj_handle *obj;
@@ -3624,6 +3720,18 @@ int init_export_root(struct gsh_export *export)
 			"Lookup failed on path, ExportId=%u Path=%s FSAL_ERROR=(%s,%u)",
 			export->export_id, CTX_FULLPATH(op_ctx),
 			msg_fsal_err(fsal_status.major), fsal_status.minor);
+		goto out;
+	}
+
+	/* Do not allow distinct export paths to share the same root object.
+	 * Check before running root callbacks so a rejected export leaves no
+	 * side effects behind.
+	 */
+	my_status = check_shared_export_root(export, obj, CTX_FULLPATH(op_ctx),
+					     node, err_type);
+	if (my_status) {
+		obj->obj_ops->release(obj);
+		obj = NULL;
 		goto out;
 	}
 

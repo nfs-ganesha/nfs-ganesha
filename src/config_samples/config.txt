@@ -238,6 +238,8 @@ NFS_CORE_PARAM {}
 
 	mount_path_pseudo(bool, default false)
 
+	Allow_Shared_Export_Root(bool, default false)
+
 	Enable_UDP(list, valid values [False, True, Mount, NLM, RQuota],
 		   default Mount,RQuota)
 

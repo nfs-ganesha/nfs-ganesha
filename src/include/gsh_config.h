@@ -529,6 +529,9 @@ typedef struct nfs_core_param {
 	uint32_t resolve_fs_delay;
 	/** Whether to use Pseudo (true) or Path (false) for NFS v3 mounts. */
 	bool mount_path_pseudo;
+	/** Whether exports with distinct paths may share the same root
+	 *  object (log only). Defaults to false (reject such exports). */
+	bool allow_shared_export_root;
 	/** Whether to disable UDP listeners */
 	uint32_t enable_UDP;
 	/** DBus name prefix. Required if one wants to run multiple ganesha
