@@ -146,6 +146,19 @@ enum nfs_req_result nfs4_op_free_stateid(struct nfs_argop4 *op,
 		nfs_client_id_t *clientid =
 			(data->session != NULL) ? data->session->clientid_record
 						: NULL;
+		clientid4 sid_clientid;
+
+		/* RFC 8881 section 8.2.4: a stateid that belongs to another
+		 * client ID is a bad stateid. The client ID is the first
+		 * part of the stateid's other field.
+		 */
+		memcpy(&sid_clientid, arg_FREE_STATEID4->fsa_stateid.other,
+		       sizeof(sid_clientid));
+		if (clientid == NULL ||
+		    sid_clientid != clientid->cid_clientid) {
+			res_FREE_STATEID4->fsr_status = NFS4ERR_BAD_STATEID;
+			return NFS_REQ_ERROR;
+		}
 
 		/* Atomically remove stateid and clear session flags if no
 		 * more remain.

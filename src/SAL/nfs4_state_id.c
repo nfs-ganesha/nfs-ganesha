@@ -995,6 +995,20 @@ nfsstat4 nfs4_check_stateid_acquire_state_lock(
 	if (status != NFS4_OK)
 		goto failure;
 
+	/* RFC 8881 8.2.4: a stateid that belongs to another client is a
+	 * bad stateid.
+	 */
+	if (data->minorversion > 0 && data->session != NULL &&
+	    clientid != data->session->clientid) {
+		if (str_valid)
+			LogDebug(
+				COMPONENT_STATE,
+				"Check %s stateid %s is not from the session's client",
+				tag, str);
+		status = NFS4ERR_BAD_STATEID;
+		goto failure;
+	}
+
 	/* Try to get the related state */
 	state2 = nfs4_State_Get_Pointer(stateid->other);
 
