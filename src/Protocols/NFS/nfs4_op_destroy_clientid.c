@@ -45,6 +45,35 @@
 #endif
 
 /**
+ * @brief Check whether a client ID still holds state
+ *
+ * RFC 8881 18.50.3: DESTROY_CLIENTID must fail with NFS4ERR_CLIENTID_BUSY
+ * while the client ID has opens, locks, delegations or layouts.
+ * client_id_has_state() is not used, because that function only reports
+ * delegations and layouts, and only when there are open owners. Locks
+ * belong to opens, so counting the open states covers locks too.
+ *
+ * @param[in] clientid The client ID; caller holds cid_mutex
+ *
+ * @retval true if the client ID holds any state.
+ */
+static bool destroy_clientid_has_state(nfs_client_id_t *clientid)
+{
+	state_owner_t *owner = &clientid->cid_owner;
+	bool result;
+
+	if (atomic_fetch_uint32_t(&clientid->cid_open_state_counter) != 0)
+		return true;
+
+	/* Delegations and layouts are owned by the client owner */
+	PTHREAD_MUTEX_lock(&owner->so_mutex);
+	result = !glist_empty(&owner->so_owner.so_nfs4_owner.so_state_list);
+	PTHREAD_MUTEX_unlock(&owner->so_mutex);
+
+	return result;
+}
+
+/**
  *
  * @brief The NFS4_OP_DESTROY_CLIENTID operation.
  *
@@ -169,7 +198,8 @@ enum nfs_req_result nfs4_op_destroy_clientid(struct nfs_argop4 *op,
 		 * equivalent to a session check.
 		 */
 		PTHREAD_MUTEX_lock(&conf->cid_mutex);
-		if (!glist_empty(&conf->cid_cb.v41.cb_session_list)) {
+		if (!glist_empty(&conf->cid_cb.v41.cb_session_list) ||
+		    destroy_clientid_has_state(conf)) {
 			res_DESTROY_CLIENTID4->dcr_status =
 				NFS4ERR_CLIENTID_BUSY;
 			PTHREAD_MUTEX_unlock(&conf->cid_mutex);
