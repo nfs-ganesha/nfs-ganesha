@@ -638,7 +638,12 @@ fsal_status_t fsal_setattr(struct fsal_obj_handle *obj, bool bypass,
 			obj->type);
 		return fsalstat(ERR_FSAL_BADTYPE, 0);
 	}
-	if ((attr->valid_mask & (ATTR_SIZE | ATTR_MODE))) {
+	/* RFC 8881 Section 18.30.4: a SETATTR conflicts with other clients'
+	 * delegations. Section 10.4 lets time_access change while a read
+	 * delegation is held, so setting only time_access doesn't conflict.
+	 */
+	if (attr->valid_mask &
+	    ~(ATTR_ATIME | ATTR_ATIME_SERVER | ATTR_RDATTR_ERR)) {
 		if (state_deleg_conflict(obj, true)) {
 			return fsalstat(ERR_FSAL_DELAY, 0);
 		}
