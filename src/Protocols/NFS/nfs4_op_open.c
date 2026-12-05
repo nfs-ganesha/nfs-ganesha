@@ -1003,12 +1003,14 @@ static void open4_ex(OPEN4args *arg, compound_data_t *data, OPEN4res *res_OPEN4,
 	if ((arg->share_deny & OPEN4_SHARE_DENY_WRITE) != 0)
 		openflags |= FSAL_O_DENY_WRITE_MAND;
 
-	/* RFC 8881 Section 18.16.4: UNCHECKED4 OPEN with size zero that
-	 * truncates an existing file conflicts with OPEN_DELEGATE_READ
-	 * delegations held by other clients.
+	/* RFC 8881 Section 18.16.4: an OPEN for write, with DENY_READ or
+	 * DENY_BOTH, or an UNCHECKED4 OPEN with size zero that truncates an
+	 * existing file conflicts with OPEN_DELEGATE_READ delegations held by
+	 * other clients.
 	 */
 	open_conflicts_with_deleg =
 		((arg->share_access & OPEN4_SHARE_ACCESS_WRITE) != 0) ||
+		((arg->share_deny & OPEN4_SHARE_DENY_READ) != 0) ||
 		((openflags & FSAL_O_TRUNC) != 0);
 
 	/* Check if file_obj a REGULAR_FILE */
