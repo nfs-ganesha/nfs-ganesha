@@ -153,6 +153,12 @@ enum nfs_req_result nfs4_op_locku(struct nfs_argop4 *op, compound_data_t *data,
 		goto out2;
 	}
 
+	/* RFC 8881 8.2.4: LOCKU requires a lock stateid */
+	if (state_found == NULL || state_found->state_type != STATE_TYPE_LOCK) {
+		res_LOCKU4->status = NFS4ERR_BAD_STATEID;
+		goto out2;
+	}
+
 	/* Check seqid (lock_seqid or open_seqid) */
 	if (data->minorversion == 0) {
 		PTHREAD_MUTEX_lock(&lock_owner->so_mutex);

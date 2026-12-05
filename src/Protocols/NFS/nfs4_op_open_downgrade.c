@@ -113,6 +113,12 @@ enum nfs_req_result nfs4_op_open_downgrade(struct nfs_argop4 *op,
 		goto out;
 	}
 
+	/* RFC 8881 8.2.4: OPEN_DOWNGRADE requires an open stateid */
+	if (state_found->state_type != STATE_TYPE_SHARE) {
+		res_OPEN_DOWNGRADE4->status = NFS4ERR_BAD_STATEID;
+		goto out;
+	}
+
 	/* Check seqid */
 	if (data->minorversion == 0) {
 		PTHREAD_MUTEX_lock(&open_owner->so_mutex);
