@@ -167,6 +167,37 @@ static bool write_lock_on_read_open_allowed(struct fsal_obj_handle *obj)
 	return FSAL_IS_SUCCESS(fsal_access(obj, FSAL_WRITE_ACCESS));
 }
 
+/**
+ * @brief Whether a LOCK is in the right order with RECLAIM_COMPLETE
+ *
+ * RFC 8881 18.51.3: once an NFSv4.1 client has sent RECLAIM_COMPLETE,
+ * the client's reclaims get NFS4ERR_NO_GRACE. Before RECLAIM_COMPLETE,
+ * the client's non-reclaim locking operations get NFS4ERR_GRACE. OPEN
+ * makes the same checks for CLAIM_NULL, CLAIM_FH and CLAIM_PREVIOUS.
+ *
+ * @param[in] data      Compound request's data
+ * @param[in] clientid  The client locking
+ * @param[in] reclaim   Whether this LOCK is a reclaim
+ *
+ * @return true if the LOCK may go on to the grace checks.
+ */
+static bool lock_reclaim_order_ok(compound_data_t *data,
+				  nfs_client_id_t *clientid, bool reclaim)
+{
+	if (data->minorversion == 0)
+		return true;
+
+#ifdef USE_MACOS_QUIRKS
+	/* macOS_quirk_late_reclaim: reclaims are still accepted after the
+	 * client's first, uncounted RECLAIM_COMPLETE
+	 */
+	if (reclaim && clientid->cid_reclaim_complete_uncounted)
+		return true;
+#endif
+
+	return reclaim != clientid->cid_cb.v41.cid_reclaim_complete;
+}
+
 enum nfs_req_result nfs4_op_lock(struct nfs_argop4 *op, compound_data_t *data,
 				 struct nfs_resop4 *resp)
 {
@@ -624,6 +655,17 @@ check_seqid:
 	 * yet, but does have an open owner - resp_owner is always one or
 	 * the other and non-NULL at this point - so makes for a better log).
 	 */
+	if (!lock_reclaim_order_ok(data, clientid, arg_LOCK4->reclaim)) {
+		LogLock(COMPONENT_NFS_V4_LOCK, NIV_DEBUG,
+			arg_LOCK4->reclaim
+				? "LOCK failed, reclaim after RECLAIM_COMPLETE"
+				: "LOCK failed, no RECLAIM_COMPLETE yet",
+			obj, resp_owner, &lock_desc);
+		res_LOCK4->status = arg_LOCK4->reclaim ? NFS4ERR_NO_GRACE
+						       : NFS4ERR_GRACE;
+		goto out;
+	}
+
 	if (!fsal_grace) {
 		if (arg_LOCK4->reclaim) {
 			if (!clientid->cid_allow_reclaim) {
