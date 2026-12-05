@@ -1541,9 +1541,24 @@ static int schedule_delegrevoke_check(struct delegrecall_context *ctx,
 	return rc;
 }
 
-/* Delegrecall per state helper: MUST be called with STATELOCK held */
-state_status_t delegrecall_impl_per_state(struct fsal_obj_handle *obj,
-					  struct state_t *state)
+/**
+ * @brief Recall the delegation held in one state
+ *
+ * MUST be called with STATELOCK held.
+ *
+ * Does nothing unless the state is a delegation that is currently granted.
+ *
+ * @param[in] obj         The file the delegation is on
+ * @param[in] state       The state to recall
+ * @param[in] fsal_upcall true when the recall was requested by an FSAL
+ *                        upcall rather than by a conflicting NFS operation.
+ *                        Only an FSAL upcall may skip the recall because
+ *                        only the delegation holder has locks on the file.
+ *
+ * @return STATE_SUCCESS, whether or not a recall was started
+ */
+static state_status_t delegrecall_state(struct fsal_obj_handle *obj,
+					struct state_t *state, bool fsal_upcall)
 {
 	state_status_t rc = 0;
 	uint32_t *deleg_state = NULL;
@@ -1611,10 +1626,12 @@ state_status_t delegrecall_impl_per_state(struct fsal_obj_handle *obj,
 	/* Backend upcalls may request recall during local lock/open-mode
 	 * transitions for the same client. lock_clientid_hint (maintained in
 	 * state_lock.c) records whether all active locks belong to one client;
-	 * skip recall when that client is the delegation holder.
+	 * skip recall when that client is the delegation holder. Skip only
+	 * for FSAL upcalls: a conflicting operation from another client must
+	 * always recall the delegation (RFC 8881 Section 10.4).
 	 */
-	if (obj->state_hdl->file.lock_clientid_hint ==
-	    client_id->cid_clientid) {
+	if (fsal_upcall && obj->state_hdl->file.lock_clientid_hint ==
+				   client_id->cid_clientid) {
 		LogDebug(
 			COMPONENT_FSAL_UP,
 			"Skipping delegrecall for obj=%p fileid=%" PRIu64
@@ -1695,7 +1712,17 @@ state_status_t delegrecall_impl_per_state(struct fsal_obj_handle *obj,
 	return rc;
 }
 
-state_status_t delegrecall_impl(struct fsal_obj_handle *obj)
+/* Delegrecall per state for conflicting operations: MUST be called with
+ * STATELOCK held
+ */
+state_status_t delegrecall_impl_per_state(struct fsal_obj_handle *obj,
+					  struct state_t *state)
+{
+	return delegrecall_state(obj, state, false);
+}
+
+static state_status_t delegrecall_all_states(struct fsal_obj_handle *obj,
+					     bool fsal_upcall)
 {
 	struct glist_head *glist, *glist_n;
 	struct state_t *state;
@@ -1714,12 +1741,18 @@ state_status_t delegrecall_impl(struct fsal_obj_handle *obj)
 		state = glist_entry(glist, struct state_t, state_list);
 
 		/* Calling delegrecall logic helper */
-		delegrecall_impl_per_state(obj, state);
+		delegrecall_state(obj, state, fsal_upcall);
 	}
 
 	STATELOCK_unlock(obj);
 
 	return rc;
+}
+
+/* Recall all delegations on a file for a conflicting operation */
+state_status_t delegrecall_impl(struct fsal_obj_handle *obj)
+{
+	return delegrecall_all_states(obj, false);
 }
 
 /**
@@ -1752,7 +1785,7 @@ state_status_t delegrecall(const struct fsal_up_vector *vec,
 		return rc;
 	}
 
-	rc = delegrecall_impl(obj);
+	rc = delegrecall_all_states(obj, true);
 	obj->obj_ops->put_ref(obj);
 	return rc;
 }

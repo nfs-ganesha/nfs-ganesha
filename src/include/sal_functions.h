@@ -928,6 +928,13 @@ void deleg_heuristics_recall(struct fsal_obj_handle *obj, state_owner_t *owner,
 			     struct state_t *deleg);
 void get_deleg_perm(nfsace4 *permissions, open_delegation_type4 type);
 void update_delegation_stats(struct state_hdl *ostate, state_owner_t *owner);
+/* Recall delegations for a conflicting NFS operation: delegrecall_impl
+ * recalls every delegation on obj, delegrecall_impl_per_state recalls only
+ * the given state (caller MUST hold STATELOCK). Neither applies the
+ * lock_clientid_hint same-client skip; only FSAL upcalls (delegrecall) do,
+ * since a conflicting operation from another client must always recall the
+ * delegation (RFC 8881 Section 10.4).
+ */
 state_status_t delegrecall_impl(struct fsal_obj_handle *obj);
 state_status_t delegrecall_impl_per_state(struct fsal_obj_handle *obj,
 					  struct state_t *state);
