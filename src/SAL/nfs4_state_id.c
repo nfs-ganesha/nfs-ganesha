@@ -817,7 +817,6 @@ static nfsstat4 check_special_stateid(stateid4 *stateid, compound_data_t *data,
 			/** @todo FSF: eventually this may want to return an
 			 * actual state for use in temporary locks for I/O.
 			 */
-			data->current_stateid_valid = false;
 			*is_special = true;
 			return NFS4_OK;
 		}
@@ -861,7 +860,6 @@ static nfsstat4 check_special_stateid(stateid4 *stateid, compound_data_t *data,
 			/** @todo FSF: eventually this may want to return an
 			 * actual state for use in temporary locks for I/O.
 			 */
-			data->current_stateid_valid = false;
 			*is_special = true;
 			return NFS4_OK;
 		}
@@ -1030,7 +1028,6 @@ nfsstat4 nfs4_check_stateid_acquire_state_lock(
 			 "Check %s stateid corresponds to revoked delegation",
 			 tag);
 
-		data->current_stateid_valid = false;
 		status = NFS4ERR_DELEG_REVOKED;
 		goto failure;
 	}
@@ -1326,16 +1323,14 @@ nfsstat4 nfs4_check_stateid_acquire_state_lock(
 		}
 	}
 
-	data->current_stateid_valid = true;
-
+	/* The current stateid is not set here. RFC 8881 16.2.3.1.2 says
+	 * only operations that return a stateid change the current stateid,
+	 * and those operations do so through update_stateid_locked().
+	 */
 	if (str_valid)
 		LogFullDebug(COMPONENT_STATE,
 			     "Check %s stateid found valid stateid %s - %p",
 			     tag, str, state2);
-
-	/* Copy stateid into current for later use */
-	data->current_stateid = *stateid;
-	data->current_stateid.seqid = state2->state_seqid;
 
 success:
 	*out_state_pp = state2;
@@ -1359,7 +1354,6 @@ failure:
 	*out_state_pp = NULL;
 	*out_state_obj_pp = NULL;
 	*out_open_owner_pp = NULL;
-	data->current_stateid_valid = false;
 	return status;
 
 replay:
