@@ -4536,38 +4536,42 @@ bool nfs4_Fattr_Supported(fattr4 *Fattr)
 }
 
 /**
- * @brief Compares two fattr4 buffers.
+ * @brief Check that every attribute set in one bitmap is set in another.
  *
- * @param[in] Fattr1 Pointer to the first fattr4.
- * @param[in] Fattr2 Pointer to the second fattr4.
- * @param[in] offset The offset of the attribute in the attribute list.
- * @param[in] len The length of the attribute to compare.
+ * @param[in] bits1  Bitmap whose attributes must all be present
+ * @param[in] bits2  Bitmap to look the attributes up in
  *
- * @return true if the attributes are equal, false otherwise.
- *
+ * @return -1 if every attribute is present, else the first missing one.
  */
-static bool fattrs_is_equal(fattr4 *Fattr1, fattr4 *Fattr2, u_int offset,
-			    u_int len)
+static int fattr_bitmap_missing(struct bitmap4 *bits1, struct bitmap4 *bits2)
 {
-	if (offset + len > Fattr1->attr_vals.attrlist4_len ||
-	    offset + len > Fattr2->attr_vals.attrlist4_len) {
-		LogWarn(COMPONENT_NFS_V4,
-			"Attribute list is too small for comparison");
-		return false;
+	int attr;
+
+	for (attr = next_attr_from_bitmap(bits1, -1); attr != -1;
+	     attr = next_attr_from_bitmap(bits1, attr)) {
+		if (!attribute_is_set(bits2, attr))
+			return attr;
 	}
-	return memcmp((char *)(Fattr1->attr_vals.attrlist4_val + offset),
-		      (char *)(Fattr2->attr_vals.attrlist4_val + offset),
-		      len) == 0;
+
+	return -1;
 }
 
 /**
  *
  * nfs4_Fattr_cmp: compares 2 fattr4 buffers.
  *
- * Compares 2 fattr4 buffers.
+ * Compares the attributes a client gave (VERIFY, NVERIFY) with the ones
+ * the server encoded for the same bitmap.
  *
- * @param Fattr1      [IN] pointer to NFSv4 attributes.
- * @param Fattr2      [IN] pointer to NFSv4 attributes.
+ * Both attr_vals are XDR encodings of the attributes in the attrmask, in
+ * bit order (RFC 8881 3.3.7, 18.30.3). The encoding of each
+ * attribute type is fixed and self-delimiting, so when both bitmaps name the
+ * same attributes, the values are all equal exactly when the attr_vals bytes
+ * are equal. This holds for variable length attributes such as acl and
+ * fs_locations too, and needs no per-attribute knowledge.
+ *
+ * @param Fattr1      [IN] pointer to NFSv4 attributes (from the client).
+ * @param Fattr2      [IN] pointer to NFSv4 attributes (from the server).
  *
  * @return 1 if attributes are the same, 0 otherwise, but -1 if RDATTR_ERROR is
  *           set
@@ -4575,203 +4579,43 @@ static bool fattrs_is_equal(fattr4 *Fattr1, fattr4 *Fattr2, u_int offset,
  */
 int nfs4_Fattr_cmp(fattr4 *Fattr1, fattr4 *Fattr2)
 {
-	u_int LastOffset;
-	u_int len = 0;
-	int attr1 = 0, attr2 = 0;
+	int attr;
+	u_int len = Fattr1->attr_vals.attrlist4_len;
 
 	if (attribute_is_set(&Fattr1->attrmask, FATTR4_RDATTR_ERROR)) {
 		/* Error case */
 		return -1;
 	}
 
-	LastOffset = 0;
-	len = 0;
-
-	if (Fattr1->attr_vals.attrlist4_len == 0) {
-		/* Could have no fsal_attrlist if all the flags in bitmask
-		 * are invalid, both buffers are empty so equal */
-		return 1;
+	/* A client may send a bitmap with trailing zero words, so compare
+	 * the set bits rather than the bitmap4 values. An attribute the
+	 * client gave that the server did not encode (the FSAL did not
+	 * return the attribute for this object) can't be shown equal, so
+	 * the attribute counts as a difference.
+	 */
+	attr = fattr_bitmap_missing(&Fattr1->attrmask, &Fattr2->attrmask);
+	if (attr != -1) {
+		LogFullDebug(COMPONENT_NFS_V4, "Attr %d not encoded", attr);
+		return 0;
 	}
 
-	/* We need to iterate both bitmaps, and make sure all set bits match.
-	 * It's possible for a client (I'm looking at you VMWare) to send a
-	 * bitmap that is longer than it needs to be, with all words zero, so
-	 * extend the length of each bitmap to the end of the other one,
-	 * treating all bits as zero */
-	attr1 = next_attr_from_bitmap(&Fattr1->attrmask, -1);
-	attr2 = next_attr_from_bitmap(&Fattr2->attrmask, -1);
+	attr = fattr_bitmap_missing(&Fattr2->attrmask, &Fattr1->attrmask);
+	if (attr != -1) {
+		LogFullDebug(COMPONENT_NFS_V4, "Attr %d not given", attr);
+		return 0;
+	}
 
-	while (attr1 != -1 && attr2 != -1) {
-		if (attr1 > FATTR4_MAX_ATTR_INDEX) {
-			/* Erroneous value... skip; Just advance attr1, since we
-			 * won't ever generate invalid values in our bitmask */
-			attr1 = next_attr_from_bitmap(&Fattr1->attrmask, attr1);
-			continue;
-		}
+	if (len != Fattr2->attr_vals.attrlist4_len) {
+		LogFullDebug(COMPONENT_NFS_V4,
+			     "Attr values length %u, expect %u", len,
+			     Fattr2->attr_vals.attrlist4_len);
+		return 0;
+	}
 
-		if (LastOffset + sizeof(uint32_t) >
-			    Fattr1->attr_vals.attrlist4_len ||
-		    LastOffset + sizeof(uint32_t) >
-			    Fattr2->attr_vals.attrlist4_len) {
-			/* Minimum attribute size is 4, given fsal_attrlist has
-			 * bits set but no values. */
-			LogFullDebug(COMPONENT_NFS_V4,
-				     "Attrlist missing values for %s",
-				     fattr4tab[attr1].name);
-			return 0;
-		}
-
-		if (attr1 != attr2) {
-			/* The next-set-bits don't match (including one bitmask
-			 * being done and the other not).  This is a failure
-			 * case */
-			LogFullDebug(
-				COMPONENT_NFS_V4,
-				"Next bits don't match. Given %s expect %s",
-				fattr4tab[attr1].name, fattr4tab[attr2].name);
-			return 0;
-		}
-
-		LogFullDebug(COMPONENT_NFS_V4, "Comparing %s",
-			     fattr4tab[attr1].name);
-
-		/* We have matching attribute bits.  Compare the attribute
-		 * values. */
-		switch (attr1) {
-		case FATTR4_SUPPORTED_ATTRS:
-			memcpy(&len,
-			       (char *)(Fattr1->attr_vals.attrlist4_val +
-					LastOffset),
-			       sizeof(u_int));
-			if (!fattrs_is_equal(Fattr1, Fattr2, LastOffset,
-					     sizeof(u_int))) {
-				LogFullDebug(
-					COMPONENT_NFS_V4,
-					"Attr %s wrong len expected %u got %u",
-					fattr4tab[attr1].name, len,
-					*((u_int *)(Fattr2->attr_vals
-							    .attrlist4_val +
-						    LastOffset)));
-				return 0;
-			}
-
-			len = htonl(len);
-			LastOffset += sizeof(u_int);
-
-			if (!fattrs_is_equal(Fattr1, Fattr2, LastOffset,
-					     sizeof(uint32_t) * len)) {
-				LogFullDebug(COMPONENT_NFS_V4,
-					     "Wrong value for %s",
-					     fattr4tab[attr1].name);
-				return 0;
-			}
-			LastOffset += sizeof(uint32_t) * len;
-
-			break;
-
-		case FATTR4_FILEHANDLE:
-		case FATTR4_OWNER:
-		case FATTR4_OWNER_GROUP:
-			/* These are variable size. */
-			memcpy(&len,
-			       (char *)(Fattr1->attr_vals.attrlist4_val +
-					LastOffset),
-			       sizeof(u_int));
-			if (!fattrs_is_equal(Fattr1, Fattr2, LastOffset,
-					     sizeof(u_int))) {
-				LogFullDebug(
-					COMPONENT_NFS_V4,
-					"Attr %s wrong len expected %u got %u",
-					fattr4tab[attr1].name, len,
-					*((u_int *)(Fattr2->attr_vals
-							    .attrlist4_val +
-						    LastOffset)));
-				return 0;
-			}
-
-			len = ntohl(len); /* xdr marshalling on fattr4 */
-			LastOffset += sizeof(u_int);
-			if (!fattrs_is_equal(Fattr1, Fattr2, LastOffset, len)) {
-				LogFullDebug(COMPONENT_NFS_V4,
-					     "Wrong value for %s",
-					     fattr4tab[attr1].name);
-				return 0;
-			}
-			LastOffset += len;
-			break;
-
-		case FATTR4_TYPE:
-		case FATTR4_FH_EXPIRE_TYPE:
-		case FATTR4_CHANGE:
-		case FATTR4_SIZE:
-		case FATTR4_LINK_SUPPORT:
-		case FATTR4_SYMLINK_SUPPORT:
-		case FATTR4_NAMED_ATTR:
-		case FATTR4_FSID:
-		case FATTR4_UNIQUE_HANDLES:
-		case FATTR4_LEASE_TIME:
-		case FATTR4_RDATTR_ERROR:
-		case FATTR4_ACL:
-		case FATTR4_ACLSUPPORT:
-		case FATTR4_ARCHIVE:
-		case FATTR4_CANSETTIME:
-		case FATTR4_CASE_INSENSITIVE:
-		case FATTR4_CASE_PRESERVING:
-		case FATTR4_CHOWN_RESTRICTED:
-		case FATTR4_FILEID:
-		case FATTR4_FILES_AVAIL:
-		case FATTR4_FILES_FREE:
-		case FATTR4_FILES_TOTAL:
-		case FATTR4_FS_LOCATIONS:
-		case FATTR4_HIDDEN:
-		case FATTR4_HOMOGENEOUS:
-		case FATTR4_MAXFILESIZE:
-		case FATTR4_MAXLINK:
-		case FATTR4_MAXNAME:
-		case FATTR4_MAXREAD:
-		case FATTR4_MAXWRITE:
-		case FATTR4_MIMETYPE:
-		case FATTR4_MODE:
-		case FATTR4_NO_TRUNC:
-		case FATTR4_NUMLINKS:
-		case FATTR4_QUOTA_AVAIL_HARD:
-		case FATTR4_QUOTA_AVAIL_SOFT:
-		case FATTR4_QUOTA_USED:
-		case FATTR4_RAWDEV:
-		case FATTR4_SPACE_AVAIL:
-		case FATTR4_SPACE_FREE:
-		case FATTR4_SPACE_TOTAL:
-		case FATTR4_SPACE_USED:
-		case FATTR4_SYSTEM:
-		case FATTR4_TIME_ACCESS:
-		case FATTR4_TIME_ACCESS_SET:
-		case FATTR4_TIME_BACKUP:
-		case FATTR4_TIME_CREATE:
-		case FATTR4_TIME_DELTA:
-		case FATTR4_TIME_METADATA:
-		case FATTR4_TIME_MODIFY:
-		case FATTR4_TIME_MODIFY_SET:
-		case FATTR4_MOUNTED_ON_FILEID:
-		case FATTR4_XATTR_SUPPORT:
-			/* These are fixed size */
-			if (!fattrs_is_equal(Fattr1, Fattr2, LastOffset,
-					     fattr4tab[attr1].size_fattr4)) {
-				LogFullDebug(COMPONENT_NFS_V4,
-					     "Wrong value for %s",
-					     fattr4tab[attr1].name);
-				return 0;
-			}
-			LastOffset += fattr4tab[attr1].size_fattr4;
-			break;
-
-		default:
-			LogFullDebug(COMPONENT_NFS_V4, "unknown attribute %d",
-				     attr1);
-			return 0;
-		}
-
-		attr1 = next_attr_from_bitmap(&Fattr1->attrmask, attr1);
-		attr2 = next_attr_from_bitmap(&Fattr2->attrmask, attr2);
+	if (len != 0 && memcmp(Fattr1->attr_vals.attrlist4_val,
+			       Fattr2->attr_vals.attrlist4_val, len) != 0) {
+		LogFullDebug(COMPONENT_NFS_V4, "Attr values differ");
+		return 0;
 	}
 
 	return 1;
