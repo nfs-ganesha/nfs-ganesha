@@ -290,6 +290,41 @@ static nfsstat4 nfs4_do_open_downgrade_locked(struct nfs_argop4 *op,
 	if ((args->share_deny & OPEN4_SHARE_DENY_WRITE) != 0)
 		openflags |= FSAL_O_DENY_WRITE_MAND;
 
+	/*
+	 * Losing WRITE: revoke any write delegation tied to this open before
+	 * reopen2 so FSAL_CEPH does not deadlock in break_deleg, and so NFS
+	 * state does not keep a write deleg after write access is removed.
+	 */
+	if ((state->state_data.share.share_access & OPEN4_SHARE_ACCESS_WRITE) !=
+		    0 &&
+	    (args->share_access & OPEN4_SHARE_ACCESS_WRITE) == 0) {
+		struct glist_head *glist, *glistn;
+		struct fsal_obj_handle *obj = data->current_obj;
+
+		glist_for_each_safe(glist, glistn,
+				    &obj->state_hdl->file.list_of_states) {
+			state_t *dstate =
+				glist_entry(glist, state_t, state_list);
+
+			if (dstate->state_type != STATE_TYPE_DELEG)
+				continue;
+			if (memcmp(dstate->state_data.deleg.openstate_key,
+				   state->stateid_other, OTHERSIZE) != 0)
+				continue;
+			if (dstate->state_data.deleg.sd_type !=
+				    OPEN_DELEGATE_WRITE &&
+			    dstate->state_data.deleg.sd_type !=
+				    OPEN_DELEGATE_WRITE_ATTRS_DELEG)
+				continue;
+
+			if (dstate->state_data.deleg.sd_state == DELEG_GRANTED)
+				state_deleg_revoke(obj, dstate);
+			else if (dstate->state_data.deleg.sd_state ==
+				 DELEG_RECALL_WIP)
+				(void)release_lease_lock(obj, dstate);
+		}
+	}
+
 	fsal_status = fsal_reopen2(data->current_obj, state, openflags, true);
 
 	state_status = state_error_convert(fsal_status);

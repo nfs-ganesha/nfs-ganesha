@@ -975,6 +975,10 @@ static fsal_status_t ceph_close_my_fd(struct ceph_fd *my_fd)
  * @return FSAL status.
  */
 
+#ifdef USE_FSAL_CEPH_LL_DELEGATION
+static void ceph_deleg_cb(Fh *fh, void *vhdl);
+#endif
+
 static fsal_status_t ceph_reopen_func(struct fsal_obj_handle *obj_hdl,
 				      fsal_openflags_t openflags,
 				      struct fsal_fd *fsal_fd)
@@ -1019,6 +1023,25 @@ static fsal_status_t ceph_reopen_func(struct fsal_obj_handle *obj_hdl,
 		 */
 		myself->ceph_deleg_fh_held = false;
 		return status;
+	}
+#endif
+
+#ifdef USE_FSAL_CEPH_LL_DELEGATION
+	/*
+	 * If this Fh still holds a CephFS delegation, drop it before opening
+	 * a new Fh. ll_open -> get_open_ref -> break_deleg() recalls and waits
+	 * for CEPH_DELEGATION_NONE. Doing that while OPEN_DOWNGRADE holds
+	 * st_lock deadlocks (DELEGRETURN also needs st_lock).
+	 *
+	 * Safe here: request thread, not the libcephfs recall callback.
+	 * MDS/fuse recalls do not go through reopen; they still wait for
+	 * DELEGRETURN -> lease_op2(NONE) (see nfs-ganesha#1444).
+	 */
+	if (my_fd->fd != NULL && export->cm->cm_allow_delegations &&
+	    !export->cm->cm_disallow_delegations) {
+		(void)ceph_ll_delegation(export->cmount, my_fd->fd,
+					 CEPH_DELEGATION_NONE, ceph_deleg_cb,
+					 obj_hdl);
 	}
 #endif
 
