@@ -187,6 +187,8 @@ static nfsstat4 open4_validate_claim(compound_data_t *data,
 	case CLAIM_FH:
 		if (data->minorversion == 0)
 			status = NFS4ERR_NOTSUPP;
+		else if (!clientid->cid_cb.v41.cid_reclaim_complete)
+			status = NFS4ERR_GRACE;
 		break;
 
 	case CLAIM_DELEGATE_PREV:
