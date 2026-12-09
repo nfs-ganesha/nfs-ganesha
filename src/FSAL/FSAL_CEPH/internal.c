@@ -121,6 +121,24 @@ void deconstruct_handle(struct ceph_handle *obj)
 
 	assert(op_ctx->fsal_export->export_id == obj->key.export_id);
 
+#ifdef USE_FSAL_CEPH_LL_DELEGATION
+	/*
+	 * Drop any Fh held across CLOSE for an outstanding NFS DELEG.
+	 * Prefer CEPH_DELEGATION_NONE first so unset_deleg runs before
+	 * _release_fh; safe if the pin was already released.
+	 */
+	if (obj->ceph_deleg_fh_held && obj->ceph_deleg_fh != NULL) {
+		Fh *fh = obj->ceph_deleg_fh;
+
+		obj->ceph_deleg_fh = NULL;
+		obj->ceph_deleg_fh_held = false;
+		/* NULL cb: teardown must not queue NFS CB_RECALL */
+		(void)ceph_ll_delegation(export->cmount, fh,
+					 CEPH_DELEGATION_NONE, NULL, NULL);
+		(void)ceph_ll_close(export->cmount, fh);
+	}
+#endif
+
 	ceph_ll_put(export->cmount, obj->i);
 
 	if (obj->handle.type == REGULAR_FILE)

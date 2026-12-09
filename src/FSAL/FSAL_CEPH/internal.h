@@ -215,6 +215,21 @@ struct ceph_handle {
 	uint64_t rw_max_len;
 #endif /* CEPH_PNFS */
 	bool is_encrypted;
+#ifdef USE_FSAL_CEPH_LL_DELEGATION
+	/**
+	 * Fh that holds the Ceph RD/WR delegation pin.
+	 *
+	 * NFSv4 DELEG state can outlive the open (CLOSE before DELEGRETURN).
+	 * libcephfs ties the pin to an Fh via set_deleg/_release_fh, so that
+	 * Fh must not be ceph_ll_close'd until CEPH_DELEGATION_NONE (or
+	 * handle teardown).
+	 *
+	 * ceph_deleg_fh_held is true after CLOSE detached the Fh from the
+	 * open state's ceph_fd; FSAL_CEPH owns the Fh until NONE/teardown.
+	 */
+	Fh *ceph_deleg_fh;
+	bool ceph_deleg_fh_held;
+#endif
 };
 
 #ifdef CEPH_PNFS

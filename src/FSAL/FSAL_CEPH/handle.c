@@ -998,6 +998,30 @@ static fsal_status_t ceph_reopen_func(struct fsal_obj_handle *obj_hdl,
 		     "my_fd->fd = %p openflags = %x, posix_flags = %x",
 		     my_fd->fd, openflags, posix_flags);
 
+#ifdef USE_FSAL_CEPH_LL_DELEGATION
+	/*
+	 * CLOSE left the Ceph pin on ceph_deleg_fh and this fd is empty.
+	 * CLAIM_DELEG_CUR_FH has to complete before DELEGRETURN. A new
+	 * ll_open waits on the Fsxrw revoke, the revoke waits for NONE,
+	 * and NONE waits for DELEGRETURN. Reattach the held Fh.
+	 * Do not send NONE here: the client may still flush after OPEN.
+	 */
+	if (my_fd->fd == NULL && myself->ceph_deleg_fh_held &&
+	    myself->ceph_deleg_fh != NULL) {
+		LogInfo(COMPONENT_FSAL,
+			"Reattach held Ceph Fh %p fileid=%" PRIu64
+			" openflags=%x",
+			myself->ceph_deleg_fh, obj_hdl->fileid, openflags);
+		my_fd->fd = myself->ceph_deleg_fh;
+		my_fd->fsal_fd.openflags = FSAL_O_NFS_FLAGS(openflags);
+		/* This open owns the Fh again. The pointer stays so CLOSE
+		 * can hold the pin if DELEGRETURN has not run yet.
+		 */
+		myself->ceph_deleg_fh_held = false;
+		return status;
+	}
+#endif
+
 	/* call with root creds */
 	rc = fsal_ceph_ll_open(export->cmount, myself->i, posix_flags, &fd,
 			       &root_creds);
@@ -1008,6 +1032,16 @@ static fsal_status_t ceph_reopen_func(struct fsal_obj_handle *obj_hdl,
 		status = ceph2fsal_error(rc);
 	} else {
 		if (my_fd->fd != NULL) {
+#ifdef USE_FSAL_CEPH_LL_DELEGATION
+			/*
+			 * Closing this Fh drops any Ceph pin on it. Clear the
+			 * stash so we do not try to use it after free.
+			 */
+			if (myself->ceph_deleg_fh == my_fd->fd) {
+				myself->ceph_deleg_fh = NULL;
+				myself->ceph_deleg_fh_held = false;
+			}
+#endif
 			/* File was previously open, close old fd */
 			LogFullDebug(COMPONENT_FSAL, "close failed with %s",
 				     strerror(-rc));
@@ -1047,7 +1081,19 @@ static fsal_status_t ceph_reopen_func(struct fsal_obj_handle *obj_hdl,
 static fsal_status_t ceph_close_func(struct fsal_obj_handle *obj_hdl,
 				     struct fsal_fd *fd)
 {
-	return ceph_close_my_fd(container_of(fd, struct ceph_fd, fsal_fd));
+	struct ceph_fd *my_fd = container_of(fd, struct ceph_fd, fsal_fd);
+
+#ifdef USE_FSAL_CEPH_LL_DELEGATION
+	struct ceph_handle *myself =
+		container_of(obj_hdl, struct ceph_handle, handle);
+
+	/* ll_close drops any Ceph pin on this Fh — drop tracking. */
+	if (my_fd->fd != NULL && my_fd->fd == myself->ceph_deleg_fh) {
+		myself->ceph_deleg_fh = NULL;
+		myself->ceph_deleg_fh_held = false;
+	}
+#endif
+	return ceph_close_my_fd(my_fd);
 }
 
 /**
@@ -2781,6 +2827,25 @@ void ceph_deleg_cb(Fh *fh, void *vhdl)
 	}
 }
 
+/**
+ * @brief Release a Ceph Fh held across NFS CLOSE for an outstanding DELEG
+ *
+ * Claims ownership of ceph_deleg_fh when it is held (orphaned from open
+ * state). Caller must not use the returned Fh after this returns except
+ * to call ceph_ll_delegation / ceph_ll_close as needed.
+ */
+static Fh *ceph_claim_held_deleg_fh(struct ceph_handle *myself)
+{
+	Fh *fh = NULL;
+
+	if (myself->ceph_deleg_fh_held && myself->ceph_deleg_fh != NULL) {
+		fh = myself->ceph_deleg_fh;
+		myself->ceph_deleg_fh = NULL;
+		myself->ceph_deleg_fh_held = false;
+	}
+	return fh;
+}
+
 static fsal_status_t ceph_fsal_lease_op2(struct fsal_obj_handle *obj_hdl,
 					 state_t *state, void *owner,
 					 fsal_deleg_t deleg)
@@ -2814,6 +2879,58 @@ static fsal_status_t ceph_fsal_lease_op2(struct fsal_obj_handle *obj_hdl,
 		return ceph2fsal_error(-EINVAL);
 	};
 
+	/*
+	 * CLOSE may have detached the pin Fh from the open state while NFS
+	 * DELEG remained. DELEGRETURN must apply NONE on that Fh (not a
+	 * freshly opened temp Fh) and then free it.
+	 */
+	if (deleg == FSAL_DELEG_NONE) {
+		Fh *held = ceph_claim_held_deleg_fh(myself);
+
+		if (held != NULL) {
+			if (export->cm->cm_allow_delegations &&
+			    !export->cm->cm_disallow_delegations) {
+				retval = ceph_ll_delegation(export->cmount,
+							    held, cmd,
+							    ceph_deleg_cb,
+							    obj_hdl);
+			} else {
+				retval = 0;
+			}
+			(void)ceph_ll_close(export->cmount, held);
+			LogInfo(COMPONENT_FSAL,
+				"Released held Ceph Fh %p fileid=%" PRIu64
+				" ll_deleg=%d",
+				held, obj_hdl->fileid, retval);
+			return ceph2fsal_error(retval);
+		}
+
+		/*
+		 * OPEN reattached this Fh to a live open (held == false).
+		 * Drop the Ceph pin and leave the Fh for that open. CLOSE
+		 * ll_closes it.
+		 */
+		if (myself->ceph_deleg_fh != NULL) {
+			Fh *fh = myself->ceph_deleg_fh;
+
+			if (export->cm->cm_allow_delegations &&
+			    !export->cm->cm_disallow_delegations) {
+				retval = ceph_ll_delegation(export->cmount, fh,
+							    cmd, ceph_deleg_cb,
+							    obj_hdl);
+			} else {
+				retval = 0;
+			}
+			myself->ceph_deleg_fh = NULL;
+			myself->ceph_deleg_fh_held = false;
+			LogInfo(COMPONENT_FSAL,
+				"Released reattached Ceph Fh %p fileid=%" PRIu64
+				" ll_deleg=%d",
+				fh, obj_hdl->fileid, retval);
+			return ceph2fsal_error(retval);
+		}
+	}
+
 	/* Indicate a desire to start io and get a usable file descritor */
 	status = fsal_start_io(&out_fd, obj_hdl, &myself->fd.fsal_fd,
 			       &temp_fd.fsal_fd, state, openflags, false, NULL,
@@ -2834,6 +2951,22 @@ static fsal_status_t ceph_fsal_lease_op2(struct fsal_obj_handle *obj_hdl,
 	    !export->cm->cm_disallow_delegations) {
 		retval = ceph_ll_delegation(export->cmount, my_fd->fd, cmd,
 					    ceph_deleg_cb, obj_hdl);
+		if (retval == 0) {
+			if (deleg == FSAL_DELEG_RD || deleg == FSAL_DELEG_WR) {
+				/* Pin lives on this open Fh until NONE. */
+				myself->ceph_deleg_fh = my_fd->fd;
+				myself->ceph_deleg_fh_held = false;
+				LogInfo(COMPONENT_FSAL,
+					"Stashed Ceph Fh %p fileid=%" PRIu64
+					" deleg=%d",
+					my_fd->fd, obj_hdl->fileid, (int)deleg);
+			} else if (deleg == FSAL_DELEG_NONE &&
+				   myself->ceph_deleg_fh == my_fd->fd) {
+				/* Still open; only drop the pin tracking. */
+				myself->ceph_deleg_fh = NULL;
+				myself->ceph_deleg_fh_held = false;
+			}
+		}
 	}
 
 	GSH_AUTO_TRACEPOINT(fsal_ceph, ceph_lease, TRACE_DEBUG,
@@ -3105,6 +3238,56 @@ static fsal_status_t ceph_fsal_close2(struct fsal_obj_handle *obj_hdl,
 					     my_fd->fsal_fd.openflags,
 					     FSAL_O_CLOSED);
 	}
+
+#ifdef USE_FSAL_CEPH_LL_DELEGATION
+	/*
+	 * If this open's Fh still holds the Ceph pin, detach without
+	 * ceph_ll_close so _release_fh does not unset_deleg before
+	 * DELEGRETURN.
+	 *
+	 * Do NOT consult obj_hdl->state_hdl / fds_curr_delegations: with
+	 * MDCACHE, state_hdl lives on the MDCACHE object and is NULL on
+	 * the CEPH sub-handle, so that check never succeeds.
+	 * ceph_deleg_fh is cleared on lease_op2(NONE), so a matching stash
+	 * means the Ceph pin is still outstanding.
+	 * st_lock is held by the caller across CLOSE / state_del.
+	 */
+	if (my_fd->fd != NULL && my_fd->fd == myself->ceph_deleg_fh &&
+	    !myself->ceph_deleg_fh_held) {
+		fsal_status_t status;
+
+		status = fsal_start_fd_work(&my_fd->fsal_fd, false);
+		if (FSAL_IS_ERROR(status)) {
+			LogCrit(COMPONENT_FSAL,
+				"hold deleg Fh: fsal_start_fd_work %s",
+				fsal_err_txt(status));
+			return status;
+		}
+
+		LogInfo(COMPONENT_FSAL,
+			"Holding Ceph Fh %p across CLOSE fileid=%" PRIu64,
+			my_fd->fd, obj_hdl->fileid);
+
+		my_fd->fd = NULL;
+		my_fd->fsal_fd.openflags = FSAL_O_CLOSED;
+		myself->ceph_deleg_fh_held = true;
+		remove_fd_lru(&my_fd->fsal_fd);
+		fsal_complete_fd_work(&my_fd->fsal_fd);
+		return fsalstat(ERR_FSAL_NO_ERROR, 0);
+	}
+
+	LogDebug(COMPONENT_FSAL,
+		 "close2 not holding Ceph Fh fileid=%" PRIu64
+		 " my_fd=%p ceph_deleg_fh=%p held=%d",
+		 obj_hdl->fileid, my_fd->fd, myself->ceph_deleg_fh,
+		 myself->ceph_deleg_fh_held);
+
+	/* About to close the pin Fh with no outstanding pin stash. */
+	if (my_fd->fd != NULL && my_fd->fd == myself->ceph_deleg_fh) {
+		myself->ceph_deleg_fh = NULL;
+		myself->ceph_deleg_fh_held = false;
+	}
+#endif
 
 	return close_fsal_fd(obj_hdl, &my_fd->fsal_fd, false);
 }
