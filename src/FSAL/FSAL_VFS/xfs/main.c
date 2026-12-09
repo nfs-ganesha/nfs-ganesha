@@ -158,9 +158,11 @@ static fsal_status_t init_config(struct fsal_module *xfs_fsal_module,
 
 		rc = fcntl(fd, F_OFD_GETLK, &lock);
 
-		if (rc == 0)
+		if (rc == 0) {
 			xfs_module->module.fs_info.lock_support = true;
-		else
+			xfs_module->module.fs_info.lock_stateid_has_own_fd =
+				true;
+		} else
 			LogInfo(COMPONENT_FSAL, "Could not use OFD locks");
 
 		close(fd);

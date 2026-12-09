@@ -198,7 +198,7 @@ enum nfs_req_result nfs4_op_lockt(struct nfs_argop4 *op, compound_data_t *data,
 	/* This lock owner is not known yet, allocated and set up a new one */
 	lock_owner = create_nfs4_owner(&owner_name, clientid,
 				       STATE_LOCK_OWNER_NFSV4, NULL, 0, NULL,
-				       CARE_ALWAYS, true);
+				       CARE_ALWAYS, true, NULL);
 
 	LogStateOwner("Lock: ", lock_owner);
 

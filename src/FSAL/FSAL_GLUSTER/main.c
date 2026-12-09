@@ -59,6 +59,8 @@ struct glusterfs_fsal_module
 					.symlink_support = true,
 					.lock_support = true,
 					.lock_support_async_block = false,
+					/* NFSv4 locks use the open fd. */
+					.lock_stateid_has_own_fd = false,
 					.named_attr = true,
 					.unique_handles = true,
 					.acl_support = FSAL_ACLSUPPORT_ALLOW |

@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: LGPL-3.0-or-later
+#
+# Author: Nishant Puri (npuri@redhat.com)
+#
+# NFSv4.1 check for one lock owner used through two open owners while the
+# first lock is still held. This is the case src/scripts/test_pynfs is for:
+# a pynfs client script, same directory as test_nfs4_mount_request.pynfs.
+#
+# RFC 5661 section 9.5 allows that second LOCK. On an FSAL that holds the
+# byte-range lock on the lock stateid (VFS, GPFS, and the other FSALs that
+# set lock_stateid_has_own_fd), the second LOCK returns NFS4_OK.
+#
+# An unpatched server returns NFS4ERR_RESOURCE and logs both of these:
+#   Related ... doesn't match
+#   LOCK failed to create new lock owner
+#
+# Run on VFS or GPFS. FSAL_GLUSTER keeps the lock on the open file, so a
+# patched Gluster export still returns NFS4ERR_RESOURCE for this case.
+#
+# Usage:
+#   ./test_nfs41_lock_owner_two_opens.pynfs SERVER:/PATH [pynfs-root]
+#
+# SERVER:/PATH is the Ganesha export, for example 10.8.159.34:/export1.
+# pynfs-root is the pynfs checkout. The environment variable PYNFS_DIR
+# is the same thing. The checkout must already have been built:
+#   cd pynfs && python3 setup.py build
+#
+# Exit 0: second LOCK is NFS4_OK (fixed server).
+# Exit 1: second LOCK is NFS4ERR_RESOURCE (unpatched server).
+# Exit 2: the run did not reach that second LOCK.
+
+import os
+import socket
+import sys
+import time
+
+
+LOCK_OWNER = b"pynfs-lock-owner"
+OPEN_OWNER_1 = b"pynfs-open-owner-1"
+OPEN_OWNER_2 = b"pynfs-open-owner-2"
+GRACE_WAIT = 180
+
+
+def usage():
+    sys.stderr.write(
+        "Usage: %s SERVER:/PATH [pynfs-root]\n"
+        "Example: %s 10.8.159.34:/export1 $HOME/pynfs\n" %
+        (sys.argv[0], sys.argv[0]))
+
+
+def find_nfs41(argv_dir):
+    candidates = []
+    if argv_dir:
+        candidates.append(argv_dir)
+    if os.environ.get("PYNFS_DIR"):
+        candidates.append(os.environ["PYNFS_DIR"])
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates.append(os.path.join(here, "..", "pynfs"))
+    for raw in candidates:
+        path = os.path.abspath(raw)
+        if os.path.isfile(os.path.join(path, "nfs4.1", "nfs4client.py")):
+            return os.path.join(path, "nfs4.1")
+        if os.path.isfile(os.path.join(path, "nfs4client.py")):
+            return path
+    return None
+
+
+def status_name(code, names):
+    try:
+        text = names[code]
+    except Exception:
+        text = "status"
+    return "%s (%d)" % (text, code)
+
+
+def compound_retry(sess, ops, label, names, delay, grace):
+    deadline = time.time() + GRACE_WAIT
+    res = None
+    while True:
+        res = sess.compound(ops)
+        if res.status not in (delay, grace):
+            return res
+        print("%s returned %s" % (label, status_name(res.status, names)))
+        if time.time() >= deadline:
+            return res
+        time.sleep(2)
+
+
+def open_state(res):
+    # open_create_file_op ends with OPEN, GETFH. SEQUENCE is already removed.
+    return res.resarray[-1].object, res.resarray[-2].stateid
+
+
+def main(argv):
+    if len(argv) < 2 or argv[1] in ("-h", "--help"):
+        usage()
+        return 2
+
+    nfs41 = find_nfs41(argv[2] if len(argv) > 2 else None)
+    if nfs41 is None:
+        sys.stderr.write(
+            "pynfs checkout not found. Pass it as the second argument,\n"
+            "or set PYNFS_DIR to the pynfs root.\n")
+        usage()
+        return 2
+    if not os.path.isfile(os.path.join(nfs41, "xdrdef", "nfs4_const.py")):
+        sys.stderr.write(
+            "pynfs XDR modules are missing under %s.\n"
+            "From the pynfs root, run: python3 setup.py build\n" % nfs41)
+        return 2
+
+    root = os.path.dirname(nfs41)
+    sys.path[:0] = [nfs41, root, os.path.join(root, "xdr")]
+    os.chdir(nfs41)
+
+    import logging
+    import nfs4client
+    import nfs4lib
+    import nfs_ops
+    import rpc.rpc as rpc
+    from server41tests.environment import open_create_file_op
+    from xdrdef.nfs4_const import (
+        CLAIM_NULL, FALSE, GUARDED4, NFS4ERR_DELAY, NFS4ERR_GRACE,
+        NFS4ERR_RESOURCE, NFS4_OK, OPEN4_CREATE, OPEN4_NOCREATE,
+        OPEN4_SHARE_ACCESS_BOTH, OPEN4_SHARE_DENY_NONE, TRUE, WRITE_LT,
+        nfs_opnum4, nfsstat4)
+    from xdrdef.nfs4_type import (
+        lock_owner4, locker4, open_to_lock_owner4)
+
+    logging.getLogger().setLevel(logging.WARNING)
+    op = nfs_ops.NFS4ops()
+
+    sess = None
+    export = []
+    filename = b""
+    fh1 = state1 = fh2 = state2 = None
+    try:
+        servers, export = nfs4lib.parse_nfs_url(argv[1])
+        host, port = servers[0]
+        stamp = int(time.time())
+        filename = b"pynfs-lock-owner-%d" % stamp
+        file_path = export + [filename]
+        print("server %s:%d" % (host, port))
+        print("file /%s" % b"/".join(file_path).decode("utf-8", "replace"))
+
+        sec = rpc.security.instance(rpc.AUTH_SYS)
+        cred = sec.init_cred(uid=os.getuid(), gid=os.getgid(),
+                             name=os.fsencode(socket.gethostname()))
+        client = nfs4client.NFS4Client(host, port, minorversion=1)
+        client.set_cred(cred)
+        sess = client.new_client_session(b"pynfs-lock-two-opens-%d" % stamp)
+
+        ops1 = open_create_file_op(
+            sess, OPEN_OWNER_1, file_path,
+            access=OPEN4_SHARE_ACCESS_BOTH,
+            deny=OPEN4_SHARE_DENY_NONE,
+            mode=GUARDED4,
+            claim_type=CLAIM_NULL,
+            open_create=OPEN4_CREATE)
+        res = compound_retry(sess, ops1, "first OPEN", nfsstat4,
+                             NFS4ERR_DELAY, NFS4ERR_GRACE)
+        print("first OPEN %s" % status_name(res.status, nfsstat4))
+        if res.status != NFS4_OK:
+            return 2
+        fh1, state1 = open_state(res)
+
+        res = compound_retry(
+            sess, lock_compound(op, fh1, state1, lock_owner4,
+                                open_to_lock_owner4, locker4,
+                                TRUE, FALSE, WRITE_LT),
+            "first LOCK", nfsstat4, NFS4ERR_DELAY, NFS4ERR_GRACE)
+        print("first LOCK %s" % status_name(res.status, nfsstat4))
+        if res.status != NFS4_OK:
+            return 2
+
+        ops2 = open_create_file_op(
+            sess, OPEN_OWNER_2, file_path,
+            access=OPEN4_SHARE_ACCESS_BOTH,
+            deny=OPEN4_SHARE_DENY_NONE,
+            claim_type=CLAIM_NULL,
+            open_create=OPEN4_NOCREATE)
+        res = compound_retry(sess, ops2, "second OPEN", nfsstat4,
+                             NFS4ERR_DELAY, NFS4ERR_GRACE)
+        print("second OPEN %s" % status_name(res.status, nfsstat4))
+        if res.status != NFS4_OK:
+            return 2
+        fh2, state2 = open_state(res)
+
+        res = compound_retry(
+            sess, lock_compound(op, fh2, state2, lock_owner4,
+                                open_to_lock_owner4, locker4,
+                                TRUE, FALSE, WRITE_LT),
+            "second LOCK", nfsstat4, NFS4ERR_DELAY, NFS4ERR_GRACE)
+        print("second LOCK %s" % status_name(res.status, nfsstat4))
+        if res.status != NFS4_OK and res.resarray:
+            try:
+                failed = nfs_opnum4[res.resarray[-1].resop]
+            except Exception:
+                failed = "COMPOUND"
+            print("second LOCK stopped on %s" % failed)
+
+        if res.status == NFS4_OK:
+            print("RESULT: second LOCK returned NFS4_OK")
+            return 0
+        if res.status == NFS4ERR_RESOURCE:
+            print("RESULT: reproduced. Second LOCK returned NFS4ERR_RESOURCE.")
+            print("Ganesha log contains \"doesn't match\" and "
+                  "\"LOCK failed to create new lock owner\".")
+            return 1
+        print("RESULT: second LOCK returned an unexpected status")
+        return 2
+    except Exception as exc:
+        print("RESULT: %s" % exc)
+        return 2
+    finally:
+        cleanup(sess, op, fh1, state1, fh2, state2, export, filename)
+
+
+def lock_compound(op, fh, open_stateid, lock_owner4, open_to_lock_owner4,
+                   locker4, true_val, false_val, write_lt):
+    # v4.1 ignores the clientid inside the lock owner. Zero is the value
+    # RFC 5661 section 18.10 tells the client to send. The same owner bytes
+    # on one session are one lock owner.
+    owner = lock_owner4(0, LOCK_OWNER)
+    transition = open_to_lock_owner4(0, open_stateid, 0, owner)
+    locker = locker4(true_val, open_owner=transition)
+    return [op.putfh(fh), op.lock(write_lt, false_val, 0, 1, locker)]
+
+
+def cleanup(sess, op, fh1, state1, fh2, state2, export, filename):
+    if sess is None:
+        return
+    for label, fh, stateid in (("second", fh2, state2),
+                               ("first", fh1, state1)):
+        if fh is None or stateid is None:
+            continue
+        try:
+            res = sess.compound([op.putfh(fh), op.close(0, stateid)])
+            print("CLOSE %s open status %d" % (label, res.status))
+        except Exception as exc:
+            print("CLOSE %s open failed: %s" % (label, exc))
+    if fh1 is not None:
+        try:
+            ops = [op.putrootfh()]
+            ops += [op.lookup(comp) for comp in export]
+            ops += [op.remove(filename)]
+            res = sess.compound(ops)
+            print("REMOVE status %d" % res.status)
+        except Exception as exc:
+            print("REMOVE failed: %s" % exc)
+    try:
+        sess.c.compound([op.destroy_session(sess.sessionid)])
+        sess.c.compound([op.destroy_clientid(sess.client.clientid)])
+    except Exception as exc:
+        print("session cleanup failed: %s" % exc)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -2562,7 +2562,8 @@ static fsal_status_t glusterfs_lock_op2(struct fsal_obj_handle *obj_hdl,
 		/* For Gluster, we will only open for locks if the state_t is
 		 * from NLM, otherwise we will either use the global fd
 		 * for a LOCKT without state, or use the associated open state
-		 * for an NFSv4 LOCK or LOCKU.
+		 * for an NFSv4 LOCK or LOCKU. lock_stateid_has_own_fd stays
+		 * false so SAL does not move that open while locks are held.
 		 */
 		open_for_locks = true;
 	}

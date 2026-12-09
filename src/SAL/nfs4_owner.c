@@ -413,6 +413,8 @@ void nfs4_owner_PrintAll(void)
  * @param[out] pisnew        Whether the owner actually is new
  * @param[in]  care          Care flag (to unify v3/v4 owners?)
  * @param[in]  confirm       Create with it already confirmed?
+ * @param[out] owner_note    Optional. Set when related_owner is not
+ *                           attached. NULL if the caller does not care.
  *
  * @return A new state owner or NULL.
  */
@@ -421,11 +423,15 @@ state_owner_t *create_nfs4_owner(state_nfs4_owner_name_t *name,
 				 state_owner_type_t type,
 				 state_owner_t *related_owner,
 				 unsigned int init_seqid, bool_t *pisnew,
-				 care_t care, bool_t confirm)
+				 care_t care, bool_t confirm,
+				 enum nfs4_owner_note *owner_note)
 {
 	state_owner_t key;
 	state_owner_t *owner;
 	bool_t isnew;
+
+	if (owner_note != NULL)
+		*owner_note = NFS4_OWNER_NOTE_NONE;
 
 	/* set up the content of the open_owner */
 	memset(&key, 0, sizeof(key));
@@ -472,38 +478,51 @@ state_owner_t *create_nfs4_owner(state_nfs4_owner_name_t *name,
 			display_owner(&dspbuf1, related_owner);
 			display_owner(&dspbuf2, owner);
 
-			if (!glist_empty(&owner->so_lock_list)) {
-				/*
-				 * Genuine conflict: zombie holds active POSIX
-				 * locks, so it is not safe to re-associate
-				 * the open owner.
-				 */
-				LogCrit(COMPONENT_STATE,
+			/*
+			 * NFSv4.0 (RFC 7530 section 16.10): locking state
+			 * for this lock owner already exists, and
+			 * new_lock_owner is not a replay. Reject while any
+			 * lock is still held. The caller maps this to
+			 * NFS4ERR_BAD_SEQID.
+			 *
+			 * NFSv4.1 (RFC 5661 section 9.5) allows the same
+			 * lock owner through another open of the file.
+			 * Byte-range status MUST follow the latest LOCK,
+			 * and that open SHOULD own the bytes. Leave
+			 * so_related_owner in place while locks are held.
+			 * The LOCK op moves it after the lock is granted,
+			 * and only when the FSAL keeps that lock on the
+			 * lock state's own fd. An empty lock list is still
+			 * re-associated here: the Linux client also hits it
+			 * when an IDA lock-owner id is recycled onto a
+			 * new open.
+			 */
+			if (!glist_empty(&owner->so_lock_list) &&
+			    clientid->cid_minorversion == 0) {
+				LogWarn(COMPONENT_STATE,
 					"Related {%s} doesn't match for {%s}",
 					str1, str2);
+				if (owner_note != NULL)
+					*owner_note = NFS4_OWNER_NOTE_BAD_SEQID;
 				PTHREAD_MUTEX_unlock(&owner->so_mutex);
 				dec_state_owner_ref(owner);
 				return NULL;
 			}
 
-			/*
-			 * The existing lock owner is a zombie: it has no
-			 * active POSIX locks but its so_related_owner points
-			 * to a stale open owner.  This happens when the
-			 * kernel NFS client recycles a lock-owner ID after
-			 * a crash/expiry (IDA-based ID wrap-around).
-			 * Recover gracefully by re-associating the lock owner
-			 * with the new open owner instead of failing.
-			 */
-			LogInfo(COMPONENT_STATE,
-				"Zombie lock owner detected: related owner mismatch for {%s} (new: {%s}), recovering by re-associating open owner",
-				str2, str1);
+			if (glist_empty(&owner->so_lock_list)) {
+				LogInfo(COMPONENT_STATE,
+					"Zombie lock owner detected: related owner mismatch for {%s} (new: {%s}), recovering by re-associating open owner",
+					str2, str1);
 
-			dec_state_owner_ref(
-				owner->so_owner.so_nfs4_owner.so_related_owner);
-			inc_state_owner_ref(related_owner);
-			owner->so_owner.so_nfs4_owner.so_related_owner =
-				related_owner;
+				dec_state_owner_ref(
+					owner->so_owner.so_nfs4_owner
+						.so_related_owner);
+				inc_state_owner_ref(related_owner);
+				owner->so_owner.so_nfs4_owner.so_related_owner =
+					related_owner;
+			} else if (owner_note != NULL) {
+				*owner_note = NFS4_OWNER_NOTE_HELD_OTHER_OPEN;
+			}
 		}
 		PTHREAD_MUTEX_unlock(&owner->so_mutex);
 	}

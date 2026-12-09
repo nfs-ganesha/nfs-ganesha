@@ -45,6 +45,7 @@ static fsal_staticfsinfo_t default_lizardfs_info = {
 	.symlink_support = true,
 	.lock_support = true,
 	.lock_support_async_block = false,
+	.lock_stateid_has_own_fd = true,
 	.named_attr = true,
 	.unique_handles = true,
 	.acl_support = FSAL_ACLSUPPORT_ALLOW | FSAL_ACLSUPPORT_DENY,

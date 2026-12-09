@@ -94,6 +94,7 @@ struct ceph_fsal_module
 #ifdef USE_FSAL_CEPH_SETLK
 				    .lock_support = true,
 				    .lock_support_async_block = false,
+				    .lock_stateid_has_own_fd = true,
 #endif
 				    .unique_handles = true,
 				    .homogenous = true,

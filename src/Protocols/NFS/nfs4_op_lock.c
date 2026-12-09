@@ -198,6 +198,54 @@ static bool lock_reclaim_order_ok(compound_data_t *data,
 	return reclaim != clientid->cid_cb.v41.cid_reclaim_complete;
 }
 
+/**
+ * @brief NFSv4 byte-range locks live on the lock state's own fd
+ *
+ * Stacked FSALs forward fs_supports to the FSAL that locks.
+ * When false, the lock is on the related open's fd and must
+ * stay with that open.
+ */
+static bool lock_stateid_has_own_fd(void)
+{
+	struct fsal_export *exp = op_ctx->fsal_export;
+
+	if (exp == NULL)
+		return false;
+
+	return exp->exp_ops.fs_supports(exp, fso_lock_stateid_has_own_fd);
+}
+
+/**
+ * @brief Point a lock owner at the open used by this LOCK
+ *
+ * Caller holds STATELOCK. so_mutex is taken after it.
+ */
+static void reassociate_lock_open(state_owner_t *lock_owner,
+				  state_owner_t *open_owner)
+{
+	state_owner_t *old;
+	char str1[LOG_BUFF_LEN / 2] = "\0";
+	char str2[LOG_BUFF_LEN / 2] = "\0";
+	struct display_buffer dspbuf1 = { sizeof(str1), str1, str1 };
+	struct display_buffer dspbuf2 = { sizeof(str2), str2, str2 };
+
+	PTHREAD_MUTEX_lock(&lock_owner->so_mutex);
+	old = lock_owner->so_owner.so_nfs4_owner.so_related_owner;
+	if (old != open_owner) {
+		display_owner(&dspbuf1, open_owner);
+		display_owner(&dspbuf2, lock_owner);
+		LogInfo(COMPONENT_NFS_V4_LOCK,
+			"Lock owner {%s} holds locks and is being associated with open {%s}",
+			str2, str1);
+		if (old != NULL)
+			dec_state_owner_ref(old);
+		inc_state_owner_ref(open_owner);
+		lock_owner->so_owner.so_nfs4_owner.so_related_owner =
+			open_owner;
+	}
+	PTHREAD_MUTEX_unlock(&lock_owner->so_mutex);
+}
+
 enum nfs_req_result nfs4_op_lock(struct nfs_argop4 *op, compound_data_t *data,
 				 struct nfs_resop4 *resp)
 {
@@ -249,6 +297,9 @@ enum nfs_req_result nfs4_op_lock(struct nfs_argop4 *op, compound_data_t *data,
 	uint64_t maxfilesize = op_ctx->fsal_export->exp_ops.fs_maxfilesize(
 		op_ctx->fsal_export);
 	bool new_lock_state = false;
+	bool relink_lock_open = false;
+	bool reassociate_related = false;
+	enum nfs4_owner_note owner_note = NFS4_OWNER_NOTE_NONE;
 	state_block_data_t *pblock_data = NULL;
 
 	LogDebug(COMPONENT_NFS_V4_LOCK,
@@ -707,12 +758,24 @@ check_seqid:
 		lock_owner = create_nfs4_owner(&owner_name, clientid,
 					       STATE_LOCK_OWNER_NFSV4,
 					       open_owner, 0, &isnew,
-					       CARE_ALWAYS, true);
+					       CARE_ALWAYS, true, &owner_note);
 
 		LogStateOwner("Lock: ", lock_owner);
 
 		if (lock_owner == NULL) {
-			res_LOCK4->status = NFS4ERR_RESOURCE;
+			/*
+			 * gsh_calloc() aborts on allocation failure, so
+			 * NULL is not out of memory. NFS4_OWNER_NOTE_NONE
+			 * is an owner-table failure and stays
+			 * NFS4ERR_RESOURCE. NFS4_OWNER_NOTE_BAD_SEQID is
+			 * the v4.0 reject for a lock owner that already
+			 * holds locks for another open (RFC 7530
+			 * section 16.10).
+			 */
+			res_LOCK4->status =
+				owner_note == NFS4_OWNER_NOTE_BAD_SEQID
+					? NFS4ERR_BAD_SEQID
+					: NFS4ERR_RESOURCE;
 			LogLock(COMPONENT_NFS_V4_LOCK, NIV_EVENT,
 				"LOCK failed to create new lock owner", obj,
 				open_owner, &lock_desc);
@@ -804,6 +867,38 @@ check_seqid:
 			glist_add_tail(
 				&state_open->state_data.share.share_lockstates,
 				&lock_state->state_data.lock.state_sharelist);
+			if (owner_note == NFS4_OWNER_NOTE_HELD_OTHER_OPEN)
+				reassociate_related = true;
+		} else if (memcmp(lock_state->state_data.lock.openstate_key,
+				  state_open->stateid_other, OTHERSIZE) != 0) {
+			/*
+			 * One lock state per file and lock owner. Move
+			 * it onto this open only after the lock is
+			 * granted, so a denied LOCK leaves the previous
+			 * open owning the bytes (RFC 5661 section 9.5).
+			 *
+			 * A lock stateid with its own fd can move: the
+			 * fd moves with the state. An empty lock list
+			 * can move too. A held lock that lives on the
+			 * open's fd cannot: LOCKU and CLOSE would use
+			 * an fd that does not hold the lock.
+			 */
+			if (lock_stateid_has_own_fd() ||
+			    glist_empty(&lock_state->state_data.lock
+						 .state_locklist)) {
+				relink_lock_open = true;
+				if (owner_note ==
+				    NFS4_OWNER_NOTE_HELD_OTHER_OPEN)
+					reassociate_related = true;
+			} else {
+				LogWarn(COMPONENT_NFS_V4_LOCK,
+					"LOCK owner is in use on another open and this FSAL holds the lock on that open");
+				res_LOCK4->status = NFS4ERR_RESOURCE;
+				goto out2;
+			}
+		} else if (owner_note == NFS4_OWNER_NOTE_HELD_OTHER_OPEN) {
+			/* Lock state is already on this open. */
+			reassociate_related = true;
 		}
 	}
 
@@ -879,9 +974,12 @@ check_seqid:
 		}
 
 		if (new_lock_state && state_status != STATE_LOCK_BLOCKED) {
-			/* Keep the state only if it the lock was granted or
+			/* Keep the state only if the lock was granted or
 			   blocked */
 			state_del_locked(lock_state);
+		} else if (new_lock_state && reassociate_related) {
+			/* Blocked lock state stays on this open. */
+			reassociate_lock_open(lock_owner, open_owner);
 		}
 
 		goto out2;
@@ -892,6 +990,24 @@ check_seqid:
 
 	res_LOCK4->status = NFS4_OK;
 	data->op_resp_size = SUCCESS_RESP_SIZE;
+
+	if (reassociate_related)
+		reassociate_lock_open(lock_owner, open_owner);
+
+	if (relink_lock_open) {
+		/*
+		 * STATELOCK is still held. CLOSE walks share_lockstates
+		 * under that same lock.
+		 */
+		LogInfo(COMPONENT_NFS_V4_LOCK,
+			"Associating existing lock state with the open in this LOCK");
+		if (!glist_null(&lock_state->state_data.lock.state_sharelist))
+			glist_del(&lock_state->state_data.lock.state_sharelist);
+		glist_add_tail(&state_open->state_data.share.share_lockstates,
+			       &lock_state->state_data.lock.state_sharelist);
+		memcpy(lock_state->state_data.lock.openstate_key,
+		       state_open->stateid_other, OTHERSIZE);
+	}
 
 	/* Handle stateid/seqid for success */
 	update_stateid_locked(lock_state,

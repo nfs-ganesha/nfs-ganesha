@@ -52,6 +52,7 @@ struct SaunaFSModule
 				    .symlink_support = true,
 				    .lock_support = true,
 				    .lock_support_async_block = false,
+				    .lock_stateid_has_own_fd = true,
 				    .named_attr = true,
 				    .unique_handles = true,
 #ifdef ENABLE_NFS_ACL_SUPPORT

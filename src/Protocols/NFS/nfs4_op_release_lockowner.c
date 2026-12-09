@@ -103,7 +103,7 @@ enum nfs_req_result nfs4_op_release_lockowner(struct nfs_argop4 *op,
 	 */
 	lock_owner = create_nfs4_owner(&owner_name, nfs_client_id,
 				       STATE_LOCK_OWNER_NFSV4, NULL, 0, NULL,
-				       CARE_NOT, true);
+				       CARE_NOT, true, NULL);
 
 	if (lock_owner == NULL) {
 		/* the owner doesn't exist, we are done */

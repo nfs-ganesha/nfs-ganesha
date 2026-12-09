@@ -277,7 +277,7 @@ bool open4_open_owner(struct nfs_argop4 *op, compound_data_t *data,
 	/* If this open owner is not known yet, allocate and set up a new one */
 	*owner = create_nfs4_owner(&owner_name, clientid,
 				   STATE_OPEN_OWNER_NFSV4, NULL, 0, &isnew,
-				   CARE_ALWAYS, data->minorversion != 0);
+				   CARE_ALWAYS, data->minorversion != 0, NULL);
 
 	LogStateOwner("Open: ", *owner);
 

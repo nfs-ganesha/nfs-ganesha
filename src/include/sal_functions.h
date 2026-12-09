@@ -584,12 +584,26 @@ static inline void convert_nfs4_lock_owner(lock_owner4 *nfsowner,
 
 void nfs4_owner_PrintAll(void);
 
+/**
+ * Why create_nfs4_owner() left so_related_owner unchanged.
+ * NFS4_OWNER_NOTE_NONE with a NULL owner is an owner-table failure.
+ * Allocation failure does not return: gsh_calloc() aborts.
+ */
+enum nfs4_owner_note {
+	NFS4_OWNER_NOTE_NONE = 0,
+	/** v4.0 lock owner already holds locks. The owner is NULL. */
+	NFS4_OWNER_NOTE_BAD_SEQID,
+	/** v4.1 locks are held for another open. The owner is returned. */
+	NFS4_OWNER_NOTE_HELD_OTHER_OPEN,
+};
+
 state_owner_t *create_nfs4_owner(state_nfs4_owner_name_t *name,
 				 nfs_client_id_t *clientid,
 				 state_owner_type_t type,
 				 state_owner_t *related_owner,
 				 unsigned int init_seqid, bool_t *pisnew,
-				 care_t care, bool_t confirm);
+				 care_t care, bool_t confirm,
+				 enum nfs4_owner_note *owner_note);
 
 int Init_nfs4_owner(void);
 
