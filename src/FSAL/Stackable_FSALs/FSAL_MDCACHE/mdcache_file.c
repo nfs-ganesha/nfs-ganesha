@@ -932,18 +932,23 @@ fsal_status_t mdcache_copy_file_range(struct fsal_obj_handle *src_hdl,
 	mdcache_entry_t *dst_entry =
 		container_of(dst_hdl, mdcache_entry_t, obj_handle);
 	fsal_status_t status;
-	struct fsal_export *src_fsal_exp =
-		(src_state != NULL) ? src_state->state_export->fsal_export
-				    : op_ctx->fsal_export;
-	struct mdcache_fsal_export *src_mdc_exp = mdc_export(src_fsal_exp);
+	struct mdcache_fsal_export *src_mdc_exp =
+		(src_state != NULL)
+			? mdc_export(src_state->state_export->fsal_export)
+			: NULL;
+
 	/* dst MDCache export — op_ctx->fsal_export on entry */
 	struct mdcache_fsal_export *dst_mdc_exp = mdc_cur_export();
 
 	/* There is a one-to-one mapping between an MDCACHE export and its
 	 * sub-FSAL export, so comparing the MDCACHE exports is sufficient.
+	 *
+	 * src_mdc_exp != NULL makes the stateless case safe, and this is just
+	 * a precautionary check, so as to consider it as cross-export and
+	 * resolve the exports appropriately in case of NULL.
 	 */
 	if (src_entry->sub_handle->fsal == dst_entry->sub_handle->fsal &&
-	    src_mdc_exp == dst_mdc_exp) {
+	    src_mdc_exp != NULL && src_mdc_exp == dst_mdc_exp) {
 		/*
 		 * Same sub-FSAL, and Same export :
 		 * zero-copy via obj_ops->copy_file_range.
@@ -984,7 +989,9 @@ fsal_status_t mdcache_copy_file_range(struct fsal_obj_handle *src_hdl,
 			     " src_exp=%s dst_exp=%s",
 			     src_entry->sub_handle->fsal->name,
 			     dst_entry->sub_handle->fsal->name, src_offset,
-			     dst_offset, count, src_mdc_exp->name,
+			     dst_offset, count,
+			     src_mdc_exp != NULL ? src_mdc_exp->name
+						 : "(no source state)",
 			     dst_mdc_exp->name);
 		status = fsal_buffered_copy_fsal(src_hdl, dst_hdl, src_state,
 						 dst_state, src_offset,

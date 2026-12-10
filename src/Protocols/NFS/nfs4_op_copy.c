@@ -64,6 +64,8 @@
 #include "fsal.h"
 #include "nfs4.h"
 #include "nfs_core.h"
+#include "nfs_exports.h"
+#include "nfs_creds.h"
 #include "sal_functions.h"
 #include "nfs_proto_functions.h"
 #include "nfs_proto_tools.h"
@@ -127,6 +129,9 @@ struct copy_ctx {
 	uint64_t to_copy; /* bytes to copy (0 = until EOF) */
 	struct gsh_export *ctx_export; /* get_ref'd at dispatch time */
 	struct fsal_export *fsal_export; /* borrowed from ctx_export */
+	/* Destination caller credentials and export permissions for worker */
+	struct user_cred dst_creds;
+	struct export_perms dst_export_perms;
 };
 
 /** Result of a copy job dispatch attempt (shared by sync and async paths). */
@@ -914,6 +919,50 @@ static void copy_do_work(struct copy_job *job, struct copy_work_result *result)
 }
 
 /**
+ * @brief Release a credential snapshot taken by copy_capture_creds().
+ *
+ * Idempotent, so every teardown path may call it unconditionally.
+ *
+ * @param[in,out] creds Credentials structure to release.
+ */
+static void copy_release_creds(struct user_cred *creds)
+{
+	if (creds->caller_garray != NULL) {
+		gsh_free(creds->caller_garray, MEM_COMP_XCOPY);
+		creds->caller_garray = NULL;
+	}
+	creds->caller_glen = 0;
+}
+
+/**
+ * @brief Snapshot current op_ctx credentials for worker execution.
+ *
+ * Deep copies op_ctx->creds.caller_garray since RPC receive buffers or
+ * request-owned copies are released before the async worker executes.
+ *
+ * @param[out] out Credentials to populate; caller owns out->caller_garray.
+ */
+static void copy_capture_creds(struct user_cred *out)
+{
+	unsigned int glen = op_ctx->creds.caller_glen;
+
+	copy_release_creds(out);
+
+	out->caller_uid = op_ctx->creds.caller_uid;
+	out->caller_gid = op_ctx->creds.caller_gid;
+	out->caller_glen = 0;
+	out->caller_garray = NULL;
+
+	if (glen == 0 || op_ctx->creds.caller_garray == NULL)
+		return;
+
+	out->caller_garray = gsh_malloc(glen * sizeof(gid_t), MEM_COMP_XCOPY);
+	memcpy(out->caller_garray, op_ctx->creds.caller_garray,
+	       glen * sizeof(gid_t));
+	out->caller_glen = glen;
+}
+
+/**
  * @brief Release all FSAL/state/export refs held by a copy job and
  *        tear down the per-worker op_ctx.
  *
@@ -941,6 +990,13 @@ static void copy_worker_teardown(struct copy_job *job)
 		ctx->dst->obj_ops->put_ref(ctx->dst);
 		ctx->dst = NULL;
 	}
+
+	/* Clear borrowed group array from op_ctx before freeing snapshot */
+	op_ctx->creds.caller_garray = NULL;
+	op_ctx->creds.caller_glen = 0;
+	op_ctx->original_creds = op_ctx->creds;
+
+	copy_release_creds(&ctx->dst_creds);
 
 	release_op_context();
 	ctx->ctx_export = NULL;
@@ -1040,6 +1096,11 @@ static void copy_worker(struct fridgethr_context *fridge_ctx)
 	init_op_context_simple(&op_context, job->job_ctx.ctx_export,
 			       job->job_ctx.fsal_export);
 
+	/* Apply destination caller credentials and export permissions */
+	op_context.creds = job->job_ctx.dst_creds;
+	op_context.original_creds = job->job_ctx.dst_creds;
+	op_context.export_perms = job->job_ctx.dst_export_perms;
+
 	copy_do_work(job, &wr);
 
 	if (job->job_mode == COPY_MODE_SYNC)
@@ -1089,6 +1150,7 @@ static nfsstat4 copy_validate(COPY4args *args, compound_data_t *data,
 	uint64_t to_copy = args->ca_count;
 	uint64_t MaxOffsetWrite;
 	nfsstat4 status;
+	nfsstat4 creds_status;
 
 	ctx->src_off = args->ca_src_offset;
 	ctx->dst_off = args->ca_dst_offset;
@@ -1120,12 +1182,55 @@ static nfsstat4 copy_validate(COPY4args *args, compound_data_t *data,
 	if (status != NFS4_OK)
 		goto err_release;
 
-	fsal_st = ctx->src->obj_ops->test_access(ctx->src, FSAL_READ_ACCESS,
-						 NULL, NULL, true);
-	if (FSAL_IS_ERROR(fsal_st)) {
-		status = nfs4_Errno_status(fsal_st);
-		goto err_release;
+	/*
+	 * Re-evaluate credentials under source export to validate source
+	 * read permissions and attributes.
+	 */
+	get_gsh_export_ref(data->saved_export);
+	save_op_context_export_and_set_export(&saved_src_ctx,
+					      data->saved_export);
+	op_ctx->export_perms = data->saved_export_perms;
+
+	if ((op_ctx->export_perms.options & EXPORT_OPTION_READ_ACCESS) == 0) {
+		LogInfoAlt(
+			COMPONENT_NFS_V4, COMPONENT_EXPORT,
+			"COPY source Export_Id %d %s does not allow read access",
+			data->saved_export->export_id, CTX_PSEUDOPATH(op_ctx));
+		status = NFS4ERR_ACCESS;
+	} else {
+		status = nfs_req_creds(data->req);
 	}
+
+	if (status == NFS4_OK) {
+		fsal_st = ctx->src->obj_ops->test_access(ctx->src,
+							 FSAL_READ_ACCESS, NULL,
+							 NULL, true);
+		if (FSAL_IS_ERROR(fsal_st))
+			status = nfs4_Errno_status(fsal_st);
+	}
+
+	if (status == NFS4_OK) {
+		fsal_prepare_attrs(&attrs, ATTR_SIZE);
+		fsal_st = ctx->src->obj_ops->getattrs(ctx->src, &attrs);
+
+		if (FSAL_IS_ERROR(fsal_st))
+			status = nfs4_Errno_status(fsal_st);
+		else if (FSAL_TEST_MASK(attrs.valid_mask, ATTR_SIZE))
+			src_size = attrs.filesize;
+
+		fsal_release_attrs(&attrs);
+	}
+
+	restore_op_context_export(&saved_src_ctx);
+
+	/* Restore destination credentials for remaining operations */
+	creds_status = nfs_req_creds(data->req);
+
+	if (status == NFS4_OK)
+		status = creds_status;
+
+	if (status != NFS4_OK)
+		goto err_release;
 
 	fsal_st = ctx->dst->obj_ops->test_access(ctx->dst, FSAL_WRITE_ACCESS,
 						 NULL, NULL, true);
@@ -1134,27 +1239,9 @@ static nfsstat4 copy_validate(COPY4args *args, compound_data_t *data,
 		goto err_release;
 	}
 
-	/*
-	 * Cross-FSAL guard: op_ctx->fsal_export currently points at the dst
-	 * export (set by the preceding PUTFH for the copy destination).
-	 * Temporarily switch op_ctx to the saved (src) export for this call.
-	 */
-	get_gsh_export_ref(data->saved_export);
-	save_op_context_export_and_set_export(&saved_src_ctx,
-					      data->saved_export);
-	op_ctx->export_perms = data->saved_export_perms;
-	fsal_prepare_attrs(&attrs, ATTR_SIZE);
-	fsal_st = ctx->src->obj_ops->getattrs(ctx->src, &attrs);
-	restore_op_context_export(&saved_src_ctx);
-
-	if (FSAL_IS_ERROR(fsal_st)) {
-		fsal_release_attrs(&attrs);
-		status = nfs4_Errno_status(fsal_st);
-		goto err_release;
-	}
-	if (FSAL_TEST_MASK(attrs.valid_mask, ATTR_SIZE))
-		src_size = attrs.filesize;
-	fsal_release_attrs(&attrs);
+	/* Snapshot destination credentials and export perms for worker */
+	copy_capture_creds(&ctx->dst_creds);
+	ctx->dst_export_perms = op_ctx->export_perms;
 
 	if (args->ca_count == 0) {
 		to_copy = (ctx->src_off < src_size) ? (src_size - ctx->src_off)
@@ -1195,6 +1282,7 @@ err_release:
 		dec_state_t_ref(ctx->dst_state);
 		ctx->dst_state = NULL;
 	}
+	copy_release_creds(&ctx->dst_creds);
 	return status;
 }
 
@@ -1474,11 +1562,13 @@ static enum copy_dispatch_result copy_submit_job(
 	if (submit_rc == 0) {
 		/*
 		 * Transfer complete — worker owns all execution refs.
-		 * Null src_state/dst_state in ctx so nfs4_op_copy's out:
-		 * label skips the dec_state_t_ref calls.
+		 * Null src_state/dst_state and captured credentials in ctx so
+		 * nfs4_op_copy's out: label skips cleanup.
 		 */
 		ctx->src_state = NULL;
 		ctx->dst_state = NULL;
+		ctx->dst_creds.caller_garray = NULL;
+		ctx->dst_creds.caller_glen = 0;
 		if (cos_out)
 			*cos_out = cos;
 		return COPY_DISPATCHED;
@@ -1496,6 +1586,9 @@ static enum copy_dispatch_result copy_submit_job(
 	jctx->dst = NULL;
 	jctx->src_state = NULL;
 	jctx->dst_state = NULL;
+	/* Still owned by caller's ctx, released at out: */
+	jctx->dst_creds.caller_garray = NULL;
+	jctx->dst_creds.caller_glen = 0;
 	if (jctx->ctx_export)
 		put_gsh_export(jctx->ctx_export);
 	jctx->ctx_export = NULL;
@@ -1590,6 +1683,8 @@ out:
 		dec_state_t_ref(ctx.src_state);
 	if (ctx.dst_state != NULL)
 		dec_state_t_ref(ctx.dst_state);
+
+	copy_release_creds(&ctx.dst_creds);
 
 	GSH_AUTO_TRACEPOINT(nfs4, op_copy_end, TRACE_INFO,
 			    "COPY status={} bytes={}", res->cr_status,

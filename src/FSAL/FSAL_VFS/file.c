@@ -2596,6 +2596,9 @@ fsal_status_t vfs_copy_file_range(struct fsal_obj_handle *src_hdl,
 	off_t d_off = (off_t)dst_off;
 	ssize_t rc;
 	fsal_status_t status, status2;
+	fsal_status_t fallback_st = { ERR_FSAL_NO_ERROR, 0 };
+	bool did_fallback = false;
+	int cfr_errno = 0;
 
 	struct vfs_fsal_module *module =
 		container_of(src_hdl->fsal, struct vfs_fsal_module, module);
@@ -2645,48 +2648,35 @@ fsal_status_t vfs_copy_file_range(struct fsal_obj_handle *src_hdl,
 		     " dst_off=%" PRIu64 " len=%" PRIu64,
 		     src_fd, dst_fd, src_off, dst_off, len);
 
+	/* Run data copy with caller credentials */
+	if (!vfs_set_credentials(&op_ctx->creds, dst_hdl->fsal)) {
+		status = posix2fsal_status(EPERM);
+		LogFullDebug(COMPONENT_FSAL,
+			     "vfs_set_credentials failed returning %s",
+			     fsal_err_txt(status));
+		goto out_dst;
+	}
+
 	while (remaining > 0) {
 		rc = copy_file_range(src_fd, &s_off, dst_fd, &d_off, remaining,
 				     0);
 		if (rc < 0) {
+			cfr_errno = errno;
 			if (bytes_copied == 0 &&
-			    (errno == EOPNOTSUPP || errno == EXDEV)) {
-				fsal_status_t fallback_st;
+			    (cfr_errno == EOPNOTSUPP || cfr_errno == EXDEV)) {
 				/*
-				 * copy_file_range(2) not supported for this
-				 * pair of files:
+				 * copy_file_range(2) not supported:
 				 * - EOPNOTSUPP: filesystem doesn't support it
 				 * - EXDEV: cross-device copy not supported
-				 *
-				 * Fall back to the fd-level pread/pwrite loop
-				 * reusing the fds already acquired above.
+				 * Fall back to fd-level pread/pwrite loop.
 				 */
-				LogDebug(COMPONENT_NFS_V4,
-					 "COPY CFR(2) fail %d(%s) len=%" PRIu64,
-					 errno, strerror(errno), len);
 				fallback_st =
 					fsal_buffered_copy_fd(src_fd, dst_fd,
 							      src_off, dst_off,
 							      len, copied);
-				if (FSAL_IS_ERROR(fallback_st)) {
-					LogWarn(COMPONENT_NFS_V4,
-						"COPY buff fb maj=%u min=%u",
-						fallback_st.major,
-						fallback_st.minor);
-				} else {
-					LogFullDebug(
-						COMPONENT_NFS_V4,
-						"COPY buff fb copied=%" PRIu64,
-						*copied);
-				}
-				status = fallback_st;
-				goto out_dst;
+				did_fallback = true;
 			}
-			LogWarn(COMPONENT_NFS_V4,
-				"COPY CFR(2) errno=%d (%s) %" PRIu64 " bytes",
-				errno, strerror(errno), bytes_copied);
-			status = posix2fsal_status(errno);
-			goto out_dst;
+			break;
 		}
 		if (rc == 0)
 			break; /* EOF */
@@ -2694,10 +2684,35 @@ fsal_status_t vfs_copy_file_range(struct fsal_obj_handle *src_hdl,
 		remaining -= rc;
 	}
 
-	LogFullDebug(COMPONENT_NFS_V4, "COPY CFR(2) OK copied=%" PRIu64,
-		     bytes_copied);
-	fsync(dst_fd);
-	*copied = bytes_copied;
+	if (!did_fallback && cfr_errno == 0) {
+		fsync(dst_fd);
+		*copied = bytes_copied;
+	}
+
+	vfs_restore_ganesha_credentials(dst_hdl->fsal);
+
+	/* Deferred logging after restoring Ganesha credentials */
+	if (did_fallback) {
+		LogDebug(COMPONENT_NFS_V4,
+			 "COPY CFR(2) fail %d(%s) len=%" PRIu64, cfr_errno,
+			 strerror(cfr_errno), len);
+		if (FSAL_IS_ERROR(fallback_st)) {
+			LogWarn(COMPONENT_NFS_V4, "COPY buff fb maj=%u min=%u",
+				fallback_st.major, fallback_st.minor);
+		} else {
+			LogFullDebug(COMPONENT_NFS_V4,
+				     "COPY buff fb copied=%" PRIu64, *copied);
+		}
+		status = fallback_st;
+	} else if (cfr_errno != 0) {
+		LogWarn(COMPONENT_NFS_V4,
+			"COPY CFR(2) errno=%d (%s) %" PRIu64 " bytes",
+			cfr_errno, strerror(cfr_errno), bytes_copied);
+		status = posix2fsal_status(cfr_errno);
+	} else {
+		LogFullDebug(COMPONENT_NFS_V4, "COPY CFR(2) OK copied=%" PRIu64,
+			     bytes_copied);
+	}
 
 out_dst:
 	status2 = fsal_complete_io(dst_hdl, dst_out_fd);
