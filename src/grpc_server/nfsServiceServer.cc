@@ -143,7 +143,7 @@ grpc::Status GetSessionIdService::GetSessionIds(
 	struct rbt_head *head_rbt;
 	struct hash_data *pdata = NULL;
 	struct rbt_node *pn;
-	std::string session_id('\0', 2 * NFS4_SESSIONID_SIZE);
+	std::string session_id(2 * NFS4_SESSIONID_SIZE, '\0');
 	nfs41_session_t *session_data;
 
 	for (i = 0; i < ht->parameter.index_size; i++) {
@@ -158,7 +158,7 @@ grpc::Status GetSessionIdService::GetSessionIds(
 				 NFS4_SESSIONID_SIZE, session_id.data(),
 				 (2 * NFS4_SESSIONID_SIZE));
 			// Set the response
-			response->add_session_ids(session_id);
+			response->add_session_ids(session_id.data());
 			RBT_INCREMENT(pn);
 		}
 		PTHREAD_RWLOCK_unlock(&(ht->partitions[i].ht_lock));
