@@ -261,11 +261,12 @@ void setglustercreds(struct glusterfs_export *glfs_export, uid_t *uid,
 		size_t sa_len = 0;                                             \
 									       \
 		if (op_ctx->caller_addr != NULL) {                             \
-			sa = socket_addr(op_ctx->caller_addr);                 \
-			sa_len = socket_addr_len(op_ctx->caller_addr);         \
+			sa = socket_ip_addr(op_ctx->caller_addr);              \
+			sa_len = socket_ip_addr_len(op_ctx->caller_addr);      \
 		} else if (op_ctx->client != NULL) {                           \
-			sa = socket_addr(&op_ctx->client->cl_addrbuf);         \
-			sa_len = socket_addr_len(&op_ctx->client->cl_addrbuf); \
+			sa = socket_ip_addr(&op_ctx->client->cl_addrbuf);      \
+			sa_len = socket_ip_addr_len(                           \
+				&op_ctx->client->cl_addrbuf);                  \
 		}                                                              \
 									       \
 		((void)setglustercreds(glfs_export, &op_ctx->creds.caller_uid, \
@@ -301,11 +302,12 @@ void setglustercreds(struct glusterfs_export *glfs_export, uid_t *uid,
 		size_t sa_len = 0;                                             \
 									       \
 		if (op_ctx->caller_addr != NULL) {                             \
-			sa = socket_addr(op_ctx->caller_addr);                 \
-			sa_len = socket_addr_len(op_ctx->caller_addr);         \
+			sa = socket_ip_addr(op_ctx->caller_addr);              \
+			sa_len = socket_ip_addr_len(op_ctx->caller_addr);      \
 		} else if (op_ctx->client != NULL) {                           \
-			sa = socket_addr(&op_ctx->client->cl_addrbuf);         \
-			sa_len = socket_addr_len(&op_ctx->client->cl_addrbuf); \
+			sa = socket_ip_addr(&op_ctx->client->cl_addrbuf);      \
+			sa_len = socket_ip_addr_len(                           \
+				&op_ctx->client->cl_addrbuf);                  \
 		}                                                              \
 									       \
 		memset((my_fd)->lease_id, 0, GLAPI_LEASE_ID_SIZE);             \

@@ -106,7 +106,7 @@ static inline int display_sockip(struct display_buffer *dspbuf,
 	return display_sockaddr_port(dspbuf, addr, true);
 }
 
-static inline void *socket_addr(sockaddr_t *addr)
+static inline void *socket_ip_addr(sockaddr_t *addr)
 {
 	switch (addr->ss_family) {
 	case AF_INET:
@@ -122,13 +122,14 @@ static inline void *socket_addr(sockaddr_t *addr)
 	}
 }
 
-static inline size_t socket_addr_len(sockaddr_t *addr)
+/* The length of the address that socket_ip_addr() returns */
+static inline size_t socket_ip_addr_len(sockaddr_t *addr)
 {
 	switch (addr->ss_family) {
 	case AF_INET:
-		return sizeof(struct sockaddr_in);
+		return sizeof(struct in_addr);
 	case AF_INET6:
-		return sizeof(struct sockaddr_in6);
+		return sizeof(struct in6_addr);
 #ifdef RPC_VSOCK
 	case AF_VSOCK:
 		return sizeof(((struct sockaddr_vm *)addr)->svm_cid);
@@ -167,7 +168,8 @@ static inline bool sprint_sockip(sockaddr_t *addr, char *buf, int len)
 	if (addr->ss_family != AF_INET && addr->ss_family != AF_INET6)
 		return false;
 
-	return inet_ntop(addr->ss_family, socket_addr(addr), buf, len) != NULL;
+	return inet_ntop(addr->ss_family, socket_ip_addr(addr), buf, len) !=
+	       NULL;
 }
 
 static inline int gsh_gethostname(char *name, size_t len)
