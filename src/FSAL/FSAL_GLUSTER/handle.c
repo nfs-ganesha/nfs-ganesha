@@ -2713,6 +2713,11 @@ static fsal_status_t glusterfs_lease_op2(struct fsal_obj_handle *obj_hdl,
 
 		LogWarn(COMPONENT_FSAL, "Unable to %s lease",
 			(deleg == FSAL_DELEG_NONE) ? "release" : "acquire");
+		/* Without the lease, Gluster does not tell us about
+		 * conflicting access, so the delegation must not be
+		 * granted.
+		 */
+		status = gluster2fsal_error(retval);
 	} else {
 		if (deleg == FSAL_DELEG_NONE) { /* reset lease_type */
 			myself->lease_type = 0;
