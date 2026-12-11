@@ -137,13 +137,26 @@ enum nfs_req_result nfs4_op_getattr(struct nfs_argop4 *op,
 		/* Trigger CB_GETATTR if a WRITE delegation exists from a
 		 * different client. Use clientid comparison instead of
 		 * gsh_client to correctly distinguish between clients.
+		 *
+		 * An NFSv4.0 compound has no session, so the clientid is
+		 * only known when an earlier op in the compound checked a
+		 * stateid. Without it, fall back to the client's address,
+		 * so that the GETATTR in the compound that opened the file
+		 * and got the delegation does not send CB_GETATTR to the
+		 * holder, which does not know of the delegation yet.
 		 */
 		const uint64_t *req_clientid =
 			(op_ctx != NULL) ? op_ctx->clientid : NULL;
 
+		if (req_clientid == NULL && data->preserved_clientid != NULL)
+			req_clientid = &data->preserved_clientid->cid_clientid;
+
 		if (is_write_delegated(obj, &deleg_client) && deleg_client &&
-		    (req_clientid == NULL ||
-		     deleg_client->cid_clientid != *req_clientid)) {
+		    (req_clientid != NULL
+			     ? deleg_client->cid_clientid != *req_clientid
+			     : op_ctx == NULL || op_ctx->client == NULL ||
+				       deleg_client->gsh_client !=
+					       op_ctx->client)) {
 			LogFullDebug(COMPONENT_STATE,
 				     "Different clients - sending CB_GETATTR");
 			res_GETATTR4->status =
