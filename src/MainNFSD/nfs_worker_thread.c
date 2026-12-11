@@ -2065,8 +2065,8 @@ enum xprt_stat nfs_rpc_valid_NFS_RDMA(struct svc_req *req)
 	nfs_request_t *reqdata = container_of(req, struct nfs_request, svc);
 	SVCXPRT *xprt = reqdata->svc.rq_xprt;
 
-	/* NFS over RDMA transport is supported by default for NFSv4.0 Only,
-	 * fail NFSv3 unless configured in NFS_RDMA_Protocol_Versions.
+	/* NFS over RDMA transport is supported by default for all NFS
+	 * versions, fail NFSv3 if not enabled in NFS_RDMA_Protocol_Versions.
 	 * For NFSv4+ we could validate this once we decode the compound, hence
 	 * logic done inside nfs4_Compound()
 	 */

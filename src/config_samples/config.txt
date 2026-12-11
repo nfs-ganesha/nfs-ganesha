@@ -92,7 +92,7 @@ NFS_CORE_PARAM {}
 				   v4.0, NFS4.0, NFSv4.0, 4.1, v4.1,
 				   NFS4.1, NFSv4.1, 4.2, v4.2, NFS4.2,
 				   NFSv4.2, ALL],
-				   default 4.0, 4.1, 4.2)
+				   default ALL)
 
 	Monitoring_Addr(IPv4 or IPv6 addr, default 0.0.0.0)
 

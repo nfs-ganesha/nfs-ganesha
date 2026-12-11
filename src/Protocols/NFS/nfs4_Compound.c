@@ -1254,8 +1254,8 @@ int nfs4_Compound(nfs_arg_t *arg, struct svc_req *req, nfs_res_t *res)
 	}
 
 #ifdef _USE_NFS_RDMA
-	/* NFS over RDMA transport is supported by default for NFSv4.0 Only,
-	 * fail other minor versions unless configured in
+	/* NFS over RDMA transport is supported by default for all NFS
+	 * versions, fail minor versions not enabled in
 	 * NFS_RDMA_Protocol_Versions
 	 */
 	if ((get_port(svc_getrpclocal(req->rq_xprt)) ==
