@@ -1158,6 +1158,31 @@ struct glfs_object *glusterfs_create_my_fd(
 				     parenthandle->glhandle, name, posix_flags,
 				     unix_mode, sb, &my_fd->glfd);
 
+#ifdef USE_GLUSTER_DELEGATION
+	if (glhandle != NULL && my_fd->glfd != NULL &&
+	    (op_ctx->export_perms.options & EXPORT_OPTION_DELEGATIONS)) {
+		/* Gluster's leases xlator sets up its context for an fd on
+		 * OPEN but not on CREATE, and refuses every lease on a file
+		 * that has an fd open without that context. Reopen the new
+		 * file so that the fd we keep can be leased. If the reopen
+		 * fails, for example because the new file's mode does not
+		 * let the creator open it, keep the fd from the create.
+		 */
+		int saved_errno = errno;
+		struct glfs_fd *glfd;
+
+		glfd = glfs_h_open(glfs_export->gl_fs->fs, glhandle,
+				   posix_flags & ~(O_CREAT | O_EXCL | O_TRUNC));
+
+		if (glfd != NULL) {
+			(void)glfs_close(my_fd->glfd);
+			my_fd->glfd = glfd;
+		}
+
+		errno = saved_errno;
+	}
+#endif
+
 	/* restore credentials */
 	RESET_GLUSTER_CREDS(glfs_export);
 
