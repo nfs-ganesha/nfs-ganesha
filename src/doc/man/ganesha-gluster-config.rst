@@ -47,6 +47,29 @@ GLUSTER {}
 **PNFS_MDS(bool, default FALSE)**
   Set this parameter to true to select this node as MDS
 
+DELEGATIONS
+--------------------------------------------------------------------------------
+
+Ganesha takes a Gluster lease for each delegation it grants, and grants no
+delegation when Gluster refuses the lease. Delegations on a Gluster export
+need these volume options:
+
+features.leases on
+    Without leases, Gluster refuses every lease and no delegation is granted.
+
+performance.write-behind off
+    Write-behind sends writes to the bricks without the lease id. Gluster
+    then takes the delegation holder's own writes for a conflicting writer,
+    recalls the lease, and holds the writes until the recall times out.
+    (https://github.com/gluster/glusterfs/issues/4944, fixed by
+    https://github.com/gluster/glusterfs/pull/4947)
+
+NFSv4.2 delegated timestamps (RFC 9754) are not offered on Gluster. gfapi
+sends setattr without the lease id, so the holder's timestamp updates would
+conflict with its own lease. Clients that ask for them get ordinary
+delegations. (https://github.com/gluster/glusterfs/issues/4945, fixed by
+https://github.com/gluster/glusterfs/pull/4948)
+
 See also
 ==============================
 :doc:`ganesha-log-config <ganesha-log-config>`\(8)
