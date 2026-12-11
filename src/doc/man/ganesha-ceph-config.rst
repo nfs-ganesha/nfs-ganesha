@@ -65,7 +65,8 @@ umask(mode, range 0 to 07777, default 0)
 
 client_oc(bool, default false)
     Enable or disable client_oc (object cache). This defaults to false because
-    Ganesha runs better with it disabled.
+    Ganesha runs better with it disabled. Write delegations need client_oc set
+    to true on libcephfs before 20.2.2; see DELEGATIONS below.
 
 client_oc_size(uint64, range 0 to UINT64_MAX, default 209715200)
     Sets the size of object cache to the provided size. Default is 200Mi.
@@ -115,6 +116,25 @@ clients_per_pool(uint16, range 0 to 64, default 1)
     will be served by a single ceph client. For improved performance, one can
     make use of ceph client pool, and define how many ceph clients will be part
     of this pool.
+
+DELEGATIONS
+--------------------------------------------------------------------------------
+
+On libcephfs before 20.2.2, write delegations on a Ceph export need client_oc
+set to true in the CEPH {} block. Without that setting, write delegations must
+stay disabled. Those releases lack the fix for Ceph tracker issue 73298. With
+client_oc false, libcephfs waits in fsync for the file's buffer capability
+references to be released, but the delegation holds one of those references. A
+FILE_SYNC WRITE from the delegation holder then hangs. This was seen with
+libcephfs 18.2.7.
+
+libcephfs 20.2.2 and 21.0.0 and later have the fix, which covers synchronous
+fsync only. The pynfs tests DELEG27 to DELEG32 pass on libcephfs 20.2.5 with
+write delegations enabled and client_oc unset.
+
+client_oc and zerocopy are incompatible, so zerocopy must stay false.
+
+Read delegations are not affected.
 
 CEPH_USERS {}
 --------------------------------------------------------------------------------
