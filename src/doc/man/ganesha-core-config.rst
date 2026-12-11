@@ -424,9 +424,11 @@ MaxRPCSendBufferSize(uint32, range 1 to 1048576*9, default 1048576)
 MaxRPCRecvBufferSize(uint32, range 1 to 1048576*9, default 1048576)
     Size of RPC receive buffer.
 
-RPC_Max_RDMA_Connections(uint32, range 1 to 4096, default 64)
+RPC_Max_RDMA_Connections(uint32, range 1 to 4096, default 256)
     Maximum number of RDMA connections for TIRPC. Limiting the number of RDMA
-    connections to 64 by default to avoid memory exhaustion.
+    connections to 256 by default to avoid memory exhaustion. The default
+    leaves headroom for IP failover in clustered setups, e.g. 32 connections
+    per node across 8 cluster nodes or 64 connections per node across 4 cluster nodes.
     This parameter may be updated dynamically with a SIGHUP.
 
 MaxRPCRdmaCredits(uint32, range 1 to 4096, default 64)
