@@ -98,6 +98,8 @@ NFS_CORE_PARAM {}
 
 	Monitoring_Port (uint16, range 0 to UINT16_MAX, default 9587)
 
+	Monitoring_Labels (string, default empty)
+
 	Enable_Dynamic_Metrics (bool, default true)
 
 	Enable_Metrics (bool, default false)

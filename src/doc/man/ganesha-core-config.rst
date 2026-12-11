@@ -87,6 +87,14 @@ Monitoring_Addr(IPv4 or IPv6 addr, default 0.0.0.0)
 Monitoring_Port (uint16, range 0 to UINT16_MAX, default 9587)
     Port number used to export monitoring metrics.
 
+Monitoring_Labels (string, default empty)
+    Optional labels attached to every metric sample exposed by the monitoring
+    endpoint. Use a quoted, comma-separated list such as
+    ``"site=edge,role=storage"``. Label names follow the Prometheus ASCII
+    name syntax. The ``__`` prefix and the names ``le`` and ``quantile`` are
+    reserved. Existing sample labels take precedence. An invalid list,
+    including duplicate names, is ignored and logged at startup.
+
 Enable_Dynamic_Metrics (bool, default true)
     Whether to create metrics labels on the fly based on client-ip,
     export name, etc. Provides more debugging information, but significantly

@@ -32,8 +32,10 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <algorithm>
 #include <streambuf>
 #include <mutex>
+#include <string_view>
 
 #include <urcu-bp.h>
 
@@ -74,6 +76,65 @@ static const char kFailure[] = "failure";
 
 using MetricFamily = prometheus::MetricFamily;
 using MetricFamilies = std::vector<MetricFamily>;
+using MonitoringLabels = std::map<std::string, std::string>;
+
+static bool valid_monitoring_label_name(std::string_view name)
+{
+	constexpr auto characters =
+		"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_";
+
+	return !name.empty() && (name.front() < '0' || name.front() > '9') &&
+	       name.find_first_not_of(characters) == std::string_view::npos &&
+	       name.substr(0, 2) != "__" && name != "le" && name != "quantile";
+}
+
+static MonitoringLabels read_monitoring_labels(const char *configured)
+{
+	MonitoringLabels labels;
+
+	if (configured == nullptr || *configured == '\0')
+		return labels;
+
+	std::string_view remaining(configured);
+	while (true) {
+		const auto comma = remaining.find(',');
+		const auto entry = remaining.substr(0, comma);
+		const auto equals = entry.find('=');
+		const auto name = entry.substr(0, equals);
+
+		if (equals == std::string_view::npos ||
+		    !valid_monitoring_label_name(name) ||
+		    !labels.emplace(name, entry.substr(equals + 1)).second) {
+			LogWarn(COMPONENT_MAIN,
+				"Ignoring invalid Monitoring_Labels");
+			return {};
+		}
+
+		if (comma == std::string_view::npos)
+			return labels;
+		remaining.remove_prefix(comma + 1);
+	}
+}
+
+static void add_monitoring_labels(MetricFamily &family,
+				  const MonitoringLabels &labels)
+{
+	if (labels.empty())
+		return;
+
+	for (auto &metric : family.metric) {
+		for (const auto &label : labels) {
+			const bool exists = std::any_of(
+				metric.label.begin(), metric.label.end(),
+				[&label](const auto &existing) {
+					return existing.name == label.first;
+				});
+			if (!exists)
+				metric.label.push_back(
+					{ label.first, label.second });
+		}
+	}
+}
 
 namespace ganesha_monitoring
 {
@@ -351,6 +412,8 @@ void *PrometheusExposer::server_thread(void *arg)
 {
 	PrometheusExposer *const exposer =
 		static_cast<PrometheusExposer *>(arg);
+	const auto labels =
+		read_monitoring_labels(nfs_param.core_param.monitoring_labels);
 	char buffer[1024];
 	struct timeval current_time;
 	uint64_t elapsed_seconds;
@@ -372,6 +435,7 @@ void *PrometheusExposer::server_thread(void *arg)
 #endif
 		for (auto &family : families) {
 			compact_family(family);
+			add_monitoring_labels(family, labels);
 		}
 
 		SocketStreambuf<> socket_streambuf(client_fd);
