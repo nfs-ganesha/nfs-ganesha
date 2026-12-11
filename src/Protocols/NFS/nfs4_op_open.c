@@ -535,7 +535,9 @@ static void get_delegation(compound_data_t *data, OPEN4args *args,
 	 * delegations and timestamps won't be tracked.
 	 */
 	if (data->minorversion >= NFS4_MINOR_VERS_2 &&
-	    (args->share_access & OPEN4_SHARE_ACCESS_WANT_DELEG_TIMESTAMPS)) {
+	    (args->share_access & OPEN4_SHARE_ACCESS_WANT_DELEG_TIMESTAMPS) &&
+	    !op_ctx->fsal_export->exp_ops.fs_supports(
+		    op_ctx->fsal_export, fso_no_deleg_timestamps)) {
 		if (deleg_type == OPEN_DELEGATE_WRITE) {
 			deleg_type = OPEN_DELEGATE_WRITE_ATTRS_DELEG;
 			LogDebug(

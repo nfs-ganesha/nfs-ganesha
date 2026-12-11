@@ -696,6 +696,7 @@ typedef enum enum_fsal_fsinfo_options {
 	fso_allocate_own_read_buffer,
 	fso_preserve_unlinked,
 	fso_recall_deleg_on_write,
+	fso_no_deleg_timestamps,
 } fsal_fsinfo_options_t;
 
 /* The largest maxread and maxwrite value */
@@ -766,6 +767,9 @@ typedef struct fsal_staticfsinfo_t {
 	bool recall_deleg_on_write; /*< FSAL requires recall of deleg on
 				     * same-client write. If true,
 				     * same-client write still recalls. */
+	bool no_deleg_timestamps; /*< FSAL can't grant delegated timestamps
+				   * (RFC 9754), so clients asking for them
+				   * get ordinary delegations. */
 	enum fsal_readdir_mode readdir_mode; /*< Supported readdir modes */
 } fsal_staticfsinfo_t;
 

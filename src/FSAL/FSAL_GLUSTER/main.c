@@ -76,6 +76,11 @@ struct glusterfs_fsal_module
 					.link_supports_permission_checks = true,
 					.delegations =
 						FSAL_OPTION_FILE_DELEGATIONS,
+					/* gfapi sends setattr without the lease
+					 * id, so the holder's timestamp updates
+					 * would conflict with its own lease.
+					 */
+					.no_deleg_timestamps = true,
 					.readdir_plus = true,
 					.expire_time_parent = -1,
 				} } };

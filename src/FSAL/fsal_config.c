@@ -117,6 +117,8 @@ bool fsal_supports(struct fsal_staticfsinfo_t *info,
 		return !!info->preserve_unlinked;
 	case fso_recall_deleg_on_write:
 		return !!info->recall_deleg_on_write;
+	case fso_no_deleg_timestamps:
+		return !!info->no_deleg_timestamps;
 	default:
 		return false; /* whatever I don't know about,
 				 * you can't do
