@@ -57,6 +57,7 @@ struct vfs_fsal_module {
 	bool only_one_user;
 	bool notify_local_changes;
 	bool odirect;
+	bool odirect_write_fallback;
 };
 
 /*

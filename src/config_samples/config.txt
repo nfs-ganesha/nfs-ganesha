@@ -1338,6 +1338,8 @@ VFS {}
 
 	ODirect(bool, default false)
 
+	ODirectWriteFallback(bool, default false)
+
 	named_attr(bool, default false)
 		* NFSv4 named attributes, stored as "user." extended
 		  attributes. Linux only; see ganesha-vfs-config(8).

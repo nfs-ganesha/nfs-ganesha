@@ -109,6 +109,8 @@ static struct config_item vfs_params[] = {
 	CONF_ITEM_BOOL("only_one_user", false, vfs_fsal_module, only_one_user),
 #ifdef __linux__
 	CONF_ITEM_BOOL("ODirect", false, vfs_fsal_module, odirect),
+	CONF_ITEM_BOOL("ODirectWriteFallback", false, vfs_fsal_module,
+		       odirect_write_fallback),
 #endif
 	CONF_ITEM_BOOL("named_attr", false, vfs_fsal_module,
 		       module.fs_info.named_attr),

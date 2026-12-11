@@ -34,6 +34,7 @@
 #include "config.h"
 
 #include <assert.h>
+#include <stdio.h>
 #include "abstract_mem.h"
 #include "fsal.h"
 #include "FSAL/access_check.h"
@@ -1273,6 +1274,7 @@ success:
 struct vfs_io {
 	struct iovec *iov;
 	int count;
+	int buffered_fd;
 	size_t length;
 	struct iovec bounce;
 };
@@ -1309,6 +1311,7 @@ static int vfs_prepare_io(struct fsal_obj_handle *obj_hdl, int fd,
 
 	io->iov = arg->iov;
 	io->count = arg->iov_count;
+	io->buffered_fd = -1;
 	if (!module->odirect)
 		return 0;
 	flags = fcntl(fd, F_GETFL);
@@ -1353,7 +1356,15 @@ static int vfs_prepare_io(struct fsal_obj_handle *obj_hdl, int fd,
 			io->count = 1;
 			return 0;
 		}
-		/* No rounded read/modify/write and no buffered reopen. */
+		if (write && module->odirect_write_fallback) {
+			char path[64];
+
+			/* Keep the pinned direct descriptor unchanged. */
+			snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+			io->buffered_fd =
+				open(path, (flags & O_ACCMODE) | O_CLOEXEC);
+			return io->buffered_fd < 0 ? errno : 0;
+		}
 		return EINVAL;
 	}
 #endif
@@ -1512,9 +1523,11 @@ void vfs_write2(struct fsal_obj_handle *obj_hdl, bool bypass,
 	ssize_t nb_written;
 	struct vfs_io io = { 0 };
 	fsal_status_t status, status2;
+	int fd;
 	int retval = 0;
 	struct vfs_fd *my_fd;
 	struct vfs_fd temp_fd = { FSAL_FD_INIT, -1 };
+	struct fsal_fd buffered_fsal_fd = FSAL_FD_INIT;
 	struct fsal_fd *out_fd;
 	struct vfs_fsal_obj_handle *myself;
 
@@ -1549,6 +1562,9 @@ void vfs_write2(struct fsal_obj_handle *obj_hdl, bool bypass,
 		goto out2;
 	}
 
+	if (io.buffered_fd >= 0)
+		insert_fd_lru(&buffered_fsal_fd);
+
 	if (!vfs_set_credentials(&op_ctx->creds, obj_hdl->fsal)) {
 		status = posix2fsal_status(EPERM);
 		LogFullDebug(COMPONENT_FSAL,
@@ -1557,7 +1573,8 @@ void vfs_write2(struct fsal_obj_handle *obj_hdl, bool bypass,
 		goto out2;
 	}
 
-	nb_written = pwritev(my_fd->fd, io.iov, io.count, write_arg->offset);
+	fd = io.buffered_fd >= 0 ? io.buffered_fd : my_fd->fd;
+	nb_written = pwritev(fd, io.iov, io.count, write_arg->offset);
 
 	if (nb_written == -1) {
 		status = posix2fsal_status(errno);
@@ -1569,7 +1586,7 @@ void vfs_write2(struct fsal_obj_handle *obj_hdl, bool bypass,
 	write_arg->io_amount = nb_written;
 
 	if (write_arg->fsal_stable) {
-		retval = fsync(my_fd->fd);
+		retval = fsync(fd);
 		if (retval == -1) {
 			status = posix2fsal_status(errno);
 			write_arg->fsal_stable = false;
@@ -1584,6 +1601,13 @@ out:
 
 out2:
 	vfs_release_io(&io);
+	if (io.buffered_fd >= 0) {
+		if (close(io.buffered_fd) < 0 && !FSAL_IS_ERROR(status)) {
+			status = posix2fsal_status(errno);
+			write_arg->fsal_stable = false;
+		}
+		remove_fd_lru(&buffered_fsal_fd);
+	}
 
 	status2 = fsal_complete_io(obj_hdl, out_fd);
 

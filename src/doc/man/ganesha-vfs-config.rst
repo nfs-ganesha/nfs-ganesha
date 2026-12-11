@@ -42,17 +42,24 @@ VFS {}
     Misaligned transport buffers use a temporary aligned buffer in RAM;
     the file descriptor remains direct. Linux STATX_DIOALIGN must report the
     filesystem's alignment requirements (available since Linux 6.1).
-    Misaligned offsets or lengths return EINVAL; unknown alignment or a
-    non-direct data descriptor returns EOPNOTSUPP. Direct-open errors propagate
-    without a buffered retry. General byte-granular NFS applications may fail
-    with this option enabled. Native VFS COPY is disabled in this mode.
+    By default, misaligned offsets or lengths return EINVAL. Unknown alignment
+    or a non-direct data descriptor returns EOPNOTSUPP. Direct-open errors
+    propagate without a buffered retry. General byte-granular NFS applications
+    may fail with this option enabled. Native VFS COPY is disabled in this mode.
     Generic COPY paths (including cross-export copies) use the FSAL READ/WRITE
     operations and remain subject to these alignment restrictions.
-    Ganesha does not fall back to buffered data I/O; filesystem-internal
-    direct-I/O behavior remains subject to the kernel and filesystem.
+    Ganesha does not retry failed direct I/O with buffered I/O.
+    Filesystem-internal direct I/O remains subject to the kernel and filesystem.
     It does not bypass metadata caches or a storage backend's cache (for example
     ZFS ARC), evict existing cached pages, or imply synchronous writes.
     It is read at module initialization; reload leaves it unchanged until restart.
+
+**ODirectWriteFallback(bool, default false)**
+    Linux only. When ODirect is enabled and alignment is known, use buffered I/O
+    for writes with unaligned file offsets or lengths. Ganesha opens a separate
+    buffered descriptor through /proc/self/fd before issuing the write.
+    Aligned writes and all reads keep their current behavior. This option is
+    read at module initialization.
 
 **link_support(bool, default true)**
 
