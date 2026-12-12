@@ -64,6 +64,12 @@ performance.write-behind off
     (https://github.com/gluster/glusterfs/issues/4944, fixed by
     https://github.com/gluster/glusterfs/pull/4947)
 
+Turning on delegations on a Gluster export is not advisable until Gluster
+fixes a bug in gfapi (https://github.com/gluster/glusterfs/issues/4942, fixed
+by https://github.com/gluster/glusterfs/pull/4943). After Ganesha takes a
+lease on a file, the brick keeps the file open until Ganesha restarts, even
+after the file is closed. When such a file is deleted, its space is not freed.
+
 NFSv4.2 delegated timestamps (RFC 9754) are not offered on Gluster. gfapi
 sends setattr without the lease id, so the holder's timestamp updates would
 conflict with its own lease. Clients that ask for them get ordinary
