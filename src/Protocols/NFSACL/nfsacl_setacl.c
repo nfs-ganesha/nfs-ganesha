@@ -155,7 +155,7 @@ int nfsacl_setacl(nfs_arg_t *arg, struct svc_req *req, nfs_res_t *res)
 
 	/* Set the NFS return */
 	res->res_setacl.status = NFS3_OK;
-	res->res_getacl.getaclres_u.resok.attr.attributes_follow = TRUE;
+	res->res_setacl.setaclres_u.resok.attr.attributes_follow = TRUE;
 	LogFullDebug(COMPONENT_NFSPROTO,
 		     "nfsacl_Setacl set attributes_follow to TRUE");
 	rc = NFS_REQ_OK;

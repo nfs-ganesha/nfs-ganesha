@@ -211,7 +211,7 @@ const nfs_function_desc_t nfs3_func_desc[] = {
 	  .xdr_decode_func = (xdrproc_t)xdr_FSINFO3args,
 	  .xdr_encode_func = (xdrproc_t)xdr_FSINFO3res,
 	  .funcname = "NFS3_FSINFO",
-	  .dispatch_behaviour = (NEEDS_CRED) },
+	  .dispatch_behaviour = (NEEDS_CRED | SUPPORTS_GSS) },
 	{ .service_function = nfs3_pathconf,
 	  .free_function = nfs3_pathconf_free,
 	  .xdr_decode_func = (xdrproc_t)xdr_PATHCONF3args,
@@ -670,13 +670,16 @@ const nfs_function_desc_t nfsacl_func_desc[] = {
 				.xdr_decode_func = (xdrproc_t)xdr_getaclargs,
 				.xdr_encode_func = (xdrproc_t)xdr_getaclres,
 				.funcname = "NFSACL_GETACL",
-				.dispatch_behaviour = NEEDS_CRED },
+				.dispatch_behaviour =
+					(NEEDS_CRED | SUPPORTS_GSS) },
 	[NFSACLPROC_SETACL] = { .service_function = nfsacl_setacl,
 				.free_function = nfsacl_setacl_Free,
 				.xdr_decode_func = (xdrproc_t)xdr_setaclargs,
 				.xdr_encode_func = (xdrproc_t)xdr_setaclres,
 				.funcname = "NFSACL_SETACL",
-				.dispatch_behaviour = NEEDS_CRED }
+				.dispatch_behaviour =
+					(MAKES_WRITE | NEEDS_CRED |
+					 SUPPORTS_GSS) }
 };
 #endif
 
@@ -1560,7 +1563,15 @@ retry_after_drc_suspend:
 		   (op_ctx->export_perms.options &
 		    (EXPORT_OPTION_WRITE_ACCESS |
 		     EXPORT_OPTION_MD_WRITE_ACCESS)) == 0) {
-		if (reqdata->svc.rq_msg.cb_prog == NFS_program[P_NFS])
+		/* NFSACL is versioned and statused like NFSv3, so it can be
+		 * told about the denial rather than being dropped. Only this
+		 * branch needs it: no NFSACL procedure sets MAKES_IO.
+		 */
+		if (reqdata->svc.rq_msg.cb_prog == NFS_program[P_NFS]
+#ifdef USE_NFSACL3
+		    || reqdata->svc.rq_msg.cb_prog == NFS_program[P_NFSACL]
+#endif
+		)
 			switch (reqdata->svc.rq_msg.cb_vers) {
 #ifdef _USE_NFS3
 			case NFS_V3:
