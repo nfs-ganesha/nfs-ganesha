@@ -607,7 +607,7 @@ const nfs_function_desc_t rquota1_func_desc[] = {
 						(xdrproc_t)xdr_setquota_args,
 					.xdr_encode_func =
 						(xdrproc_t)xdr_setquota_rslt,
-					.funcname = "RQUOTA_GETACTIVEQUOTA",
+					.funcname = "RQUOTA_SETACTIVEQUOTA",
 					.dispatch_behaviour = NEEDS_CRED }
 };
 
@@ -652,7 +652,7 @@ const nfs_function_desc_t rquota2_func_desc[] = {
 						xdr_ext_setquota_args,
 					.xdr_encode_func =
 						(xdrproc_t)xdr_setquota_rslt,
-					.funcname = "RQUOTA_EXT_GETACTIVEQUOTA",
+					.funcname = "RQUOTA_EXT_SETACTIVEQUOTA",
 					.dispatch_behaviour = NEEDS_CRED }
 };
 #endif

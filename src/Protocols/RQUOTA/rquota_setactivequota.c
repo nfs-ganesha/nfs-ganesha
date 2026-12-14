@@ -44,6 +44,20 @@ int rquota_setactivequota(nfs_arg_t *arg, struct svc_req *req, nfs_res_t *res)
 {
 	LogFullDebug(COMPONENT_NFSPROTO,
 		     "REQUEST PROCESSING: Calling RQUOTA_SETACTIVEQUOTA");
+
+	/* This procedure is not implemented.  Say so rather than leaving
+	 * the status at the 0 the result was calloc'd to.
+	 *
+	 * qr_status starts at Q_OK = 1, so 0 matches no arm of the switch
+	 * in xdr_setquota_rslt() and it returns false.  That failure
+	 * propagates out of SVCAUTH_WRAP() as XPRT_DIED, and the worker
+	 * answers XPRT_DIED with SVC_DESTROY(), so an unimplemented
+	 * procedure tears down the client's transport instead of
+	 * declining.  Q_EPERM declines; Q_NOQUOTA would wrongly imply the
+	 * server went and looked.
+	 */
+	res->res_rquota_setactivequota.status = Q_EPERM;
+
 	/* 0 is success */
 	return 0;
 }
