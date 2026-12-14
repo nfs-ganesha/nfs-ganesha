@@ -55,7 +55,8 @@ int nlm4_Sm_Notify(nfs_arg_t *args, struct svc_req *req, nfs_res_t *res)
 
 	if (!is_loopback(op_ctx->caller_addr)) {
 		LogEvent(COMPONENT_NLM, "Client %s sent an SM_NOTIFY, ignoring",
-			 op_ctx->client->hostaddr_str);
+			 op_ctx->client ? op_ctx->client->hostaddr_str
+					: "unknown client");
 		return NFS_REQ_OK;
 	}
 
