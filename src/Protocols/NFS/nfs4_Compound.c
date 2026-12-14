@@ -465,7 +465,14 @@ static const struct nfs4_op_desc optabv4[] = {
 		.resume = nfs4_default_resume,
 		.free_res = nfs4_op_reclaim_complete_Free,
 		.resp_size = sizeof(LAYOUTCOMMIT4res),
-		.exp_perm_flags = 0},
+		/* The metadata write access LAYOUTCOMMIT really needs cannot
+		 * be expressed here: this gate answers a MODIFY_ACCESS denial
+		 * with NFS4ERR_ROFS, which RFC 8881 section 15.2 does not list
+		 * among the valid errors for LAYOUTCOMMIT.  The handler tests
+		 * EXPORT_OPTION_MD_WRITE_ACCESS itself and returns
+		 * NFS4ERR_ACCESS, which is valid.
+		 */
+		.exp_perm_flags = EXPORT_OPTION_MD_READ_ACCESS},
 	[NFS4_OP_LAYOUTGET] = {
 		.name = "OP_LAYOUTGET",
 		.funct = nfs4_op_layoutget,

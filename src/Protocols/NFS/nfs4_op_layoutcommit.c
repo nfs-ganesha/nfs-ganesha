@@ -36,6 +36,7 @@
 #include "log.h"
 #include "fsal.h"
 #include "nfs_core.h"
+#include "nfs_exports.h" /* for EXPORT_OPTION_MD_WRITE_ACCESS */
 #include "nfs_proto_functions.h"
 #include "nfs_proto_tools.h"
 #include "nfs_convert.h"
@@ -100,6 +101,29 @@ enum nfs_req_result nfs4_op_layoutcommit(struct nfs_argop4 *op,
 
 	if (nfs_status != NFS4_OK) {
 		res_LAYOUTCOMMIT4->locr_status = nfs_status;
+		return NFS_REQ_ERROR;
+	}
+
+	/*
+	 * LAYOUTCOMMIT publishes the writes a client made directly to the
+	 * data servers: it updates the file's size and modify time on the
+	 * metadata server.  That is a metadata write, so it needs the
+	 * export's metadata write access, which nothing tested -- the
+	 * optabv4[] entry carried no flag at all, so LAYOUTCOMMIT succeeded
+	 * on an export that was Access_Type = MDONLY_RO for the client.
+	 *
+	 * The test cannot live in the optabv4[] gate, because that answers a
+	 * denied EXPORT_OPTION_MODIFY_ACCESS with NFS4ERR_ROFS, and RFC 8881
+	 * section 15.2 does not list NFS4ERR_ROFS among the valid errors for
+	 * LAYOUTCOMMIT.  NFS4ERR_ACCESS is listed, so return that.
+	 */
+	if ((op_ctx->export_perms.options & EXPORT_OPTION_MD_WRITE_ACCESS) ==
+	    0) {
+		LogInfoAlt(
+			COMPONENT_PNFS, COMPONENT_EXPORT,
+			"LAYOUTCOMMIT on Export_Id %d %s which does not allow metadata write access",
+			op_ctx->ctx_export->export_id, CTX_PSEUDOPATH(op_ctx));
+		res_LAYOUTCOMMIT4->locr_status = NFS4ERR_ACCESS;
 		return NFS_REQ_ERROR;
 	}
 
