@@ -47,6 +47,32 @@
 #define XATTR_VALUE_SIZE 1024
 
 /**
+ * @brief Test the caller's permission to reach an object's named attributes
+ *
+ * Uses the same ACE bits as NFS4_OP_OPENATTR (RFC 8881 6.2.1.3.1).
+ * fsal_access() is used so the owner is not exempted from the check.
+ *
+ * @param[in] obj    Object whose named attributes are being reached
+ * @param[in] write  True to test for write access, false for read
+ *
+ * @return NFS4_OK or an NFSv4 status
+ */
+static nfsstat4 nfs4_xattr_access(struct fsal_obj_handle *obj, bool write)
+{
+	const fsal_accessflags_t access_type =
+		write ? (FSAL_MODE_MASK_SET(FSAL_W_OK) |
+			 FSAL_ACE4_MASK_SET(FSAL_ACE_PERM_WRITE_NAMED_ATTR))
+		      : (FSAL_MODE_MASK_SET(FSAL_R_OK) |
+			 FSAL_ACE4_MASK_SET(FSAL_ACE_PERM_READ_NAMED_ATTR));
+	fsal_status_t status = fsal_access(obj, access_type);
+
+	if (FSAL_IS_ERROR(status))
+		return nfs4_Errno_status(status);
+
+	return NFS4_OK;
+}
+
+/**
  * @brief The NFS4_OP_GETXATTR operation.
  *
  * This functions handles the NFS4_OP_GETXATTR operation in NFSv4. This
@@ -90,6 +116,11 @@ enum nfs_req_result nfs4_op_getxattr(struct nfs_argop4 *op,
 		res_GETXATTR4->status = NFS4ERR_NOTSUPP;
 		return NFS_REQ_ERROR;
 	}
+
+	res_GETXATTR4->status = nfs4_xattr_access(obj_handle, false);
+
+	if (res_GETXATTR4->status != NFS4_OK)
+		return NFS_REQ_ERROR;
 
 	gxr_value.utf8string_len = XATTR_VALUE_SIZE;
 	gxr_value.utf8string_val =
@@ -209,6 +240,11 @@ enum nfs_req_result nfs4_op_setxattr(struct nfs_argop4 *op,
 		return NFS_REQ_ERROR;
 	}
 
+	res_SETXATTR4->status = nfs4_xattr_access(obj_handle, true);
+
+	if (res_SETXATTR4->status != NFS4_OK)
+		return NFS_REQ_ERROR;
+
 	/* Don't allow attribute change while we are in grace period.
 	 * Required for delegation reclaims and may be needed for other
 	 * reclaimable states as well.
@@ -285,18 +321,17 @@ enum nfs_req_result nfs4_op_listxattr(struct nfs_argop4 *op,
 	if (res_LISTXATTR4->status != NFS4_OK)
 		return NFS_REQ_ERROR;
 
-	/* Do basic checks on a filehandle */
-	res_LISTXATTR4->status =
-		nfs4_sanity_check_FH(data, NO_FILE_TYPE, false);
-	if (res_LISTXATTR4->status != NFS4_OK)
-		return NFS_REQ_ERROR;
-
 	if (!(op_ctx->fsal_export->exp_ops.fs_supported_attrs(
 		      op_ctx->fsal_export) &
 	      ATTR4_XATTR)) {
 		res_LISTXATTR4->status = NFS4ERR_NOTSUPP;
 		return NFS_REQ_ERROR;
 	}
+
+	res_LISTXATTR4->status = nfs4_xattr_access(obj_handle, false);
+
+	if (res_LISTXATTR4->status != NFS4_OK)
+		return NFS_REQ_ERROR;
 
 	/*
 	 * Send the FSAL a maxcount for the lxr_names field. Each name
@@ -417,6 +452,11 @@ enum nfs_req_result nfs4_op_removexattr(struct nfs_argop4 *op,
 		res_REMOVEXATTR4->status = NFS4ERR_NOTSUPP;
 		return NFS_REQ_ERROR;
 	}
+
+	res_REMOVEXATTR4->status = nfs4_xattr_access(obj_handle, true);
+
+	if (res_REMOVEXATTR4->status != NFS4_OK)
+		return NFS_REQ_ERROR;
 
 	/* Don't allow attribute change while we are in grace period.
 	 * Required for delegation reclaims and may be needed for other
