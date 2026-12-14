@@ -105,11 +105,58 @@ int rquota_getquota(nfs_arg_t *arg, struct svc_req *req, nfs_res_t *res)
 	/* Add export to op_ctx, will be released in free_args */
 	set_op_context_export(exp);
 
+	/* The dispatcher's export access gate already ran, but it ran
+	 * before this path was resolved, so op_ctx->ctx_export was still
+	 * NULL and every one of its branches was skipped.  Apply the
+	 * export's permissions here instead, the way mnt_Mnt() does for
+	 * MOUNT, which resolves its export the same way and for the same
+	 * reason.
+	 *
+	 * This has to come before nfs_req_creds() so that squash_creds()
+	 * sees the export's Squash setting.  Until it did, export_perms
+	 * still held the all-access, no-squash defaults that
+	 * init_op_context() seeds, so a caller claiming uid 0 stayed root
+	 * no matter what the export said.
+	 */
+	export_check_access();
+
+	if ((op_ctx->export_perms.options &
+	     (EXPORT_OPTION_READ_ACCESS | EXPORT_OPTION_MD_READ_ACCESS)) == 0) {
+		LogInfo(COMPONENT_NFSPROTO,
+			"Client %s may not read a quota on Export_Id %d (%s)",
+			op_ctx->client ? op_ctx->client->hostaddr_str
+				       : "unknown client",
+			exp->export_id, quota_path);
+
+		/* qres->status is already Q_EPERM */
+		return NFS_REQ_OK;
+	}
+
+	/* Test if the export allows the authentication flavour used.
+	 *
+	 * For NFS and NFSACL the gate does this, but only for a procedure
+	 * whose dispatch entry carries SUPPORTS_GSS.  Adding that bit to
+	 * the RQUOTA entries would change nothing, for the same reason
+	 * MAKES_WRITE would not have: the block it gates is inside the
+	 * same ctx_export != NULL test as everything else there.
+	 */
+	if (!export_check_security(req)) {
+		LogInfo(COMPONENT_NFSPROTO,
+			"Client %s may not read a quota on Export_Id %d (%s) with the authentication flavour it used",
+			op_ctx->client ? op_ctx->client->hostaddr_str
+				       : "unknown client",
+			exp->export_id, quota_path);
+
+		/* qres->status is already Q_EPERM */
+		return NFS_REQ_OK;
+	}
+
 	/* Get creds */
 	if (nfs_req_creds(req) == NFS4ERR_ACCESS) {
-		const char *client_ip = "<unknown client>";
+		const char *client_ip = op_ctx->client
+						? op_ctx->client->hostaddr_str
+						: "<unknown client>";
 
-		client_ip = op_ctx->client->hostaddr_str;
 		LogInfo(COMPONENT_NFSPROTO,
 			"could not get uid and gid, rejecting client %s",
 			client_ip);
