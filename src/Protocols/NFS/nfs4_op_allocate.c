@@ -50,13 +50,18 @@ static enum nfs_req_result allocate_deallocate(compound_data_t *data,
 	state_t *state = NULL;
 	fsal_status_t fsal_status = { 0, 0 };
 	struct fsal_obj_handle *obj = NULL;
-	uint64_t MaxOffsetWrite =
-		atomic_fetch_uint64_t(&op_ctx->ctx_export->MaxOffsetWrite);
+	uint64_t MaxOffsetWrite;
 
 	/* Only files can have their allocation info changed */
 	*status = nfs4_sanity_check_FH(data, REGULAR_FILE, false);
 	if (*status != NFS4_OK)
 		return NFS_REQ_ERROR;
+
+	/* op_ctx->ctx_export is only set once a filehandle has been selected,
+	 * so it must not be read before the check above.
+	 */
+	MaxOffsetWrite =
+		atomic_fetch_uint64_t(&op_ctx->ctx_export->MaxOffsetWrite);
 
 	/* if quota support is active, then we should check if the FSAL
 	   allows block allocation */
@@ -257,4 +262,30 @@ enum nfs_req_result nfs4_op_deallocate(struct nfs_argop4 *op,
 				   arg_DEALLOC->da_offset,
 				   arg_DEALLOC->da_length, false,
 				   &res_DEALLOC->dr_status);
+}
+
+/**
+ * @brief Free memory allocated for ALLOCATE result
+ *
+ * This function frees any memory allocated for the result of the
+ * NFS4_OP_ALLOCATE operation.
+ *
+ * @param[in,out] resp nfs4_op results
+ */
+void nfs4_op_allocate_Free(nfs_resop4 *resp)
+{
+	/* Nothing to be done */
+}
+
+/**
+ * @brief Free memory allocated for DEALLOCATE result
+ *
+ * This function frees any memory allocated for the result of the
+ * NFS4_OP_DEALLOCATE operation.
+ *
+ * @param[in,out] resp nfs4_op results
+ */
+void nfs4_op_deallocate_Free(nfs_resop4 *resp)
+{
+	/* Nothing to be done */
 }

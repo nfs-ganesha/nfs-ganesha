@@ -266,7 +266,8 @@ int nfs4_Is_Fh_DSHandle(nfs_fh4 *fh)
 {
 	file_handle_v4_t *fhandle4;
 
-	if (fh == NULL)
+	if (fh == NULL || fh->nfs_fh4_val == NULL ||
+	    fh->nfs_fh4_len < sizeof(file_handle_v4_t))
 		return 0;
 
 	fhandle4 = (file_handle_v4_t *)(fh->nfs_fh4_val);

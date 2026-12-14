@@ -1206,6 +1206,20 @@ enum nfs_req_result nfs4_op_read_plus(struct nfs_argop4 *op,
 		return NFS_REQ_ERROR;
 	}
 
+	/* Make sure there is a usable filehandle before looking inside it for
+	 * the DS flag.  nfs4_sanity_check_FH() can't be used here, it needs a
+	 * current_obj, which a DS handle doesn't have.
+	 */
+	resp->nfs_resop4_u.opread_plus.rpr_status =
+		nfs4_Is_Fh_Empty(&data->currentFH);
+	if (resp->nfs_resop4_u.opread_plus.rpr_status != NFS4_OK)
+		return NFS_REQ_ERROR;
+
+	resp->nfs_resop4_u.opread_plus.rpr_status =
+		nfs4_Is_Fh_Invalid(&data->currentFH);
+	if (resp->nfs_resop4_u.opread_plus.rpr_status != NFS4_OK)
+		return NFS_REQ_ERROR;
+
 	if ((data->minorversion > 0) && nfs4_Is_Fh_DSHandle(&data->currentFH)) {
 		/* DS handle, call op_dsread */
 		return op_dsread_plus(op, data, resp, &info);
@@ -1405,4 +1419,17 @@ done:
 		dec_state_t_ref(state_found);
 
 	return nfsstat4_to_nfs_req_result(res_SEEK->sr_status);
+}
+
+/**
+ * @brief Free memory allocated for SEEK result
+ *
+ * This function frees any memory allocated for the result of the
+ * NFS4_OP_SEEK operation.
+ *
+ * @param[in,out] resp nfs4_op results
+ */
+void nfs4_op_seek_Free(nfs_resop4 *resp)
+{
+	/* Nothing to be done */
 }
