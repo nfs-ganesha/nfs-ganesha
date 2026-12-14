@@ -36,6 +36,7 @@
 #include "log.h"
 #include "nfs4.h"
 #include "nfs_core.h"
+#include "nfs_exports.h"
 #include "export_mgr.h"
 #include "nfs_proto_functions.h"
 #include "nfs_proto_tools.h"
@@ -395,6 +396,72 @@ enum nfs_req_result nfs4_op_layoutget(struct nfs_argop4 *op,
 	if (nfs_status != NFS4_OK)
 		goto out;
 
+	/*
+	 * A layout is a licence to reach the file's data directly on the data
+	 * servers, outside this COMPOUND and outside the exp_perm_flags gate
+	 * in process_one_op().  That gate cannot express what is needed here,
+	 * because what the layout permits depends on loga_iomode, so the
+	 * table entry carries only EXPORT_OPTION_MD_READ_ACCESS and the rest
+	 * has to be tested here.
+	 *
+	 * Reading the file through a layout needs the same export access as
+	 * reading it with READ, and writing through one the same as WRITE.
+	 * Without this a client could ask for a writable layout on an export
+	 * that is Access_Type = RO or MDONLY_RO for it and then write to the
+	 * data servers, while WRITE on the same file returned NFS4ERR_ROFS.
+	 * A read-only OPEN is enough to get here, and acquire_layout_state()
+	 * does not compare the requested iomode against the open share mode.
+	 *
+	 * RFC 8881 section 12.2.9 allows only LAYOUTIOMODE4_READ and
+	 * LAYOUTIOMODE4_RW in a LAYOUTGET; LAYOUTIOMODE4_ANY "can only be
+	 * used for LAYOUTRETURN and CB_LAYOUTRECALL".  Nothing rejected the
+	 * others, and the FSALs read the field with the opposite polarity --
+	 * FSAL_CEPH grants a read layout for LAYOUTIOMODE4_READ and a
+	 * writable one for anything else -- so LAYOUTIOMODE4_ANY, or any out
+	 * of range value, used to collect a writable layout.
+	 *
+	 * The error codes come from RFC 8881 section 15.2, which lists the
+	 * valid errors for LAYOUTGET.  NFS4ERR_ROFS is not among them, so it
+	 * cannot be used here however natural it looks.  NFS4ERR_BADIOMODE
+	 * is, and section 15.1.10.1 describes this exact case: a client asks
+	 * for LAYOUTIOMODE4_RW, the server is "neither able nor willing to
+	 * let the client send write requests to data servers", and the
+	 * client is then expected to retry with LAYOUTIOMODE4_READ.  Where
+	 * not even a read layout could be granted, say so with
+	 * NFS4ERR_ACCESS rather than inviting a retry that must also fail.
+	 */
+	if (arg_LAYOUTGET4->loga_iomode != LAYOUTIOMODE4_READ &&
+	    arg_LAYOUTGET4->loga_iomode != LAYOUTIOMODE4_RW) {
+		LogInfoAlt(
+			COMPONENT_PNFS, COMPONENT_EXPORT,
+			"LAYOUTGET with iomode %d, which is not valid for LAYOUTGET",
+			arg_LAYOUTGET4->loga_iomode);
+		nfs_status = NFS4ERR_BADIOMODE;
+		goto out;
+	}
+
+	if (arg_LAYOUTGET4->loga_iomode == LAYOUTIOMODE4_RW &&
+	    (op_ctx->export_perms.options & EXPORT_OPTION_WRITE_ACCESS) == 0) {
+		LogInfoAlt(
+			COMPONENT_PNFS, COMPONENT_EXPORT,
+			"LAYOUTGET iomode RW on Export_Id %d %s which does not allow write access",
+			op_ctx->ctx_export->export_id, CTX_PSEUDOPATH(op_ctx));
+		nfs_status = (op_ctx->export_perms.options &
+			      EXPORT_OPTION_READ_ACCESS)
+				     ? NFS4ERR_BADIOMODE
+				     : NFS4ERR_ACCESS;
+		goto out;
+	}
+
+	if ((op_ctx->export_perms.options & EXPORT_OPTION_READ_ACCESS) == 0) {
+		LogInfoAlt(
+			COMPONENT_PNFS, COMPONENT_EXPORT,
+			"LAYOUTGET on Export_Id %d %s which does not allow read access",
+			op_ctx->ctx_export->export_id, CTX_PSEUDOPATH(op_ctx));
+		nfs_status = NFS4ERR_ACCESS;
+		goto out;
+	}
+
 	/* max_segment_count is also an indication of if fsal supports pnfs */
 	max_segment_count = op_ctx->fsal_export->exp_ops.fs_maximum_segments(
 		op_ctx->fsal_export);
@@ -424,8 +491,8 @@ enum nfs_req_result nfs4_op_layoutget(struct nfs_argop4 *op,
 	/*
 	 * Initialize segment array and fill out input-only arguments
 	 */
-	layouts = gsh_calloc(max_segment_count, sizeof(layout4),
-			     MEM_COMP_STATE);
+	layouts =
+		gsh_calloc(max_segment_count, sizeof(layout4), MEM_COMP_STATE);
 
 	arg.type = arg_LAYOUTGET4->loga_layout_type;
 	arg.iomode = arg_LAYOUTGET4->loga_iomode;
