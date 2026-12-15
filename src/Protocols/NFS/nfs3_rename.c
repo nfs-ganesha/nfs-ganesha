@@ -161,7 +161,7 @@ int nfs3_rename(nfs_arg_t *arg, struct svc_req *req, nfs_res_t *res)
 	nfs_SetWccData(&pre_parent, parent_obj, &olddir_post_attrs_out,
 		       &resok->fromdir_wcc);
 
-	nfs_PreOpAttrFromFsalAttr(&newdir_pre_attrs_out, &pre_parent);
+	nfs_PreOpAttrFromFsalAttr(&newdir_pre_attrs_out, &pre_new_parent);
 	nfs_SetWccData(&pre_new_parent, new_parent_obj, &newdir_post_attrs_out,
 		       &resok->todir_wcc);
 
@@ -176,7 +176,7 @@ out_fail:
 	nfs_SetWccData(&pre_parent, parent_obj, &olddir_post_attrs_out,
 		       &resfail->fromdir_wcc);
 
-	nfs_PreOpAttrFromFsalAttr(&newdir_pre_attrs_out, &pre_parent);
+	nfs_PreOpAttrFromFsalAttr(&newdir_pre_attrs_out, &pre_new_parent);
 	nfs_SetWccData(&pre_new_parent, new_parent_obj, &newdir_post_attrs_out,
 		       &resfail->todir_wcc);
 
