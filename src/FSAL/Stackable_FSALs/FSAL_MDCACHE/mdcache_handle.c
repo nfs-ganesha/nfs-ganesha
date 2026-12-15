@@ -733,6 +733,7 @@ static fsal_status_t mdcache_rename(struct fsal_obj_handle *obj_hdl,
 	mdcache_entry_t *mdc_lookup_dst = NULL;
 	struct fsal_export *sub_export = op_ctx->fsal_export->sub_export;
 	bool refresh = false;
+	bool refresh_olddir = false;
 	bool rename_change_key;
 	fsal_status_t status = { 0, 0 };
 
@@ -822,6 +823,7 @@ static fsal_status_t mdcache_rename(struct fsal_obj_handle *obj_hdl,
 
 		/* Old dirent first */
 		mdcache_dirent_remove(mdc_olddir, old_name);
+		refresh_olddir = true;
 
 		/** @todo: With chunking and compute cookie, we can actually
 		 *         figure out which chunk the new dirent belongs to
@@ -846,6 +848,7 @@ static fsal_status_t mdcache_rename(struct fsal_obj_handle *obj_hdl,
 
 		/* Remove the old entry */
 		mdcache_dirent_remove(mdc_olddir, old_name);
+		refresh_olddir = true;
 
 		/* We may have a cache entry for the destination
 		 * filename.  If we do, we must delete it : it is stale. */
@@ -886,6 +889,9 @@ out:
 			mdcache_free_fh(&mdc_obj->fsobj.fsdir.parent);
 			PTHREAD_RWLOCK_unlock(&mdc_obj->content_lock);
 		}
+
+		if (refresh_olddir && mdc_olddir != mdc_newdir)
+			mdcache_refresh_attrs_no_invalidate(mdc_olddir);
 
 		if (refresh)
 			status =
@@ -1289,6 +1295,7 @@ static fsal_status_t mdcache_unlink(struct fsal_obj_handle *dir_hdl,
 		}
 
 		mdc_unreachable(entry);
+		mdcache_refresh_attrs_no_invalidate(parent);
 	}
 
 	LogFullDebug(COMPONENT_MDCACHE, "Unlink %s %p/%s (%p)",
