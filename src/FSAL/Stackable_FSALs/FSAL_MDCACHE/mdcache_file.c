@@ -452,7 +452,7 @@ fsal_status_t mdcache_open2(struct fsal_obj_handle *obj_hdl,
 		/* Refresh destination directory attributes without
 		 * invalidating dirents.
 		 */
-		status = mdcache_refresh_attrs_no_invalidate(mdc_parent);
+		mdcache_refresh_attrs_no_invalidate(mdc_parent);
 	}
 
 	return status;

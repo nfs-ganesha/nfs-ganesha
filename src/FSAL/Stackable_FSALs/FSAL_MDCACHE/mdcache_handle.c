@@ -319,7 +319,7 @@ static fsal_status_t mdcache_mkdir(struct fsal_obj_handle *dir_hdl,
 		/* Refresh destination directory attributes without
 		 * invalidating dirents.
 		 */
-		status = mdcache_refresh_attrs_no_invalidate(parent);
+		mdcache_refresh_attrs_no_invalidate(parent);
 	}
 
 	return status;
@@ -402,7 +402,7 @@ static fsal_status_t mdcache_mknode(struct fsal_obj_handle *dir_hdl,
 		/* Refresh destination directory attributes without
 		 * invalidating dirents.
 		 */
-		status = mdcache_refresh_attrs_no_invalidate(parent);
+		mdcache_refresh_attrs_no_invalidate(parent);
 	}
 
 	return status;
@@ -483,7 +483,7 @@ static fsal_status_t mdcache_symlink(
 		/* Refresh destination directory attributes without
 		 * invalidating dirents.
 		 */
-		status = mdcache_refresh_attrs_no_invalidate(parent);
+		mdcache_refresh_attrs_no_invalidate(parent);
 	}
 
 	return status;
@@ -587,7 +587,7 @@ static fsal_status_t mdcache_link(struct fsal_obj_handle *obj_hdl,
 		/* Refresh destination directory attributes without
 		 * invalidating dirents.
 		 */
-		status = mdcache_refresh_attrs_no_invalidate(dest);
+		mdcache_refresh_attrs_no_invalidate(dest);
 	}
 
 	return status;
@@ -894,8 +894,7 @@ out:
 			mdcache_refresh_attrs_no_invalidate(mdc_olddir);
 
 		if (refresh)
-			status =
-				mdcache_refresh_attrs_no_invalidate(mdc_newdir);
+			mdcache_refresh_attrs_no_invalidate(mdc_newdir);
 	}
 
 	if (mdc_lookup_dst)

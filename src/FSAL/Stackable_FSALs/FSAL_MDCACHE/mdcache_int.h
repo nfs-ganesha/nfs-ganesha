@@ -1176,21 +1176,19 @@ mdcache_export_up_ops_init(struct fsal_up_vector *my_up_ops,
 		LogFullDebug(COMPONENT_MDCACHE, "hash key: %lx", (key)->hk); \
 	} while (0)
 
-static inline fsal_status_t
-mdcache_refresh_attrs_no_invalidate(mdcache_entry_t *entry)
+static inline void mdcache_refresh_attrs_no_invalidate(mdcache_entry_t *entry)
 {
 	fsal_status_t status;
 
 	if (op_ctx->export_perms.expire_time_attr == 0) {
 		/* Attribute cache is disabled, no need to refresh the
 		 * attributes */
-		return fsalstat(ERR_FSAL_NO_ERROR, 0);
+		return;
 	}
 
 	PTHREAD_RWLOCK_wrlock(&entry->attr_lock);
 
-	status = mdcache_refresh_attrs(entry, false, false, false, false,
-				       NULL);
+	status = mdcache_refresh_attrs(entry, false, false, false, false, NULL);
 
 	PTHREAD_RWLOCK_unlock(&entry->attr_lock);
 
@@ -1199,9 +1197,10 @@ mdcache_refresh_attrs_no_invalidate(mdcache_entry_t *entry)
 			 fsal_err_txt(status));
 		if (status.major == ERR_FSAL_STALE)
 			mdcache_kill_entry(entry);
+		else
+			atomic_clear_uint32_t_bits(&entry->mde_flags,
+						   MDCACHE_TRUST_ATTRS);
 	}
-
-	return status;
 }
 
 static inline int avl_dmap_ck_cmpf(const struct avltree_node *lhs,
