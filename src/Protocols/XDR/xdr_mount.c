@@ -63,15 +63,15 @@ bool xdr_name(XDR *xdrs, mnt3_name *objp)
 
 bool xdr_groupnode_x(XDR *xdrs, groupnode *objp)
 {
-#if defined(_LP64) || defined(_KERNEL)
-	register int __attribute__((__unused__)) * buf;
-#else
-	register long __attribute__((__unused__)) * buf;
-#endif
-
 	if (!xdr_name(xdrs, &objp->gr_name))
 		return (false);
 	return (true);
+}
+
+static bool xdr_groupnode_x_ref(XDR *xdrs, void *objp, u_int count)
+{
+	(void)count;
+	return xdr_groupnode_x(xdrs, (groupnode *)objp);
 }
 
 bool xdr_groups(XDR *xdrs, struct groupnode **objp)
@@ -84,6 +84,7 @@ bool xdr_groups(XDR *xdrs, struct groupnode **objp)
 	int freeing;
 	struct groupnode **next = NULL; /* pacify gcc */
 	bool_t more_elements = false; /* yes, bool_t */
+	u_int count = 0;
 
 	assert(xdrs != NULL);
 	assert(objp != NULL);
@@ -103,9 +104,12 @@ bool xdr_groups(XDR *xdrs, struct groupnode **objp)
 		 */
 		if (freeing)
 			next = &((*objp)->gr_next);
+		if (!freeing && xdrs->x_op == XDR_DECODE &&
+		    ++count > XDR_LIST_MAXLEN)
+			return (false);
 		if (!xdr_reference(xdrs, (void **)objp,
-				   (u_int)sizeof(struct groupnode),
-				   (xdrproc_t)xdr_groupnode_x))
+				   (u_int)sizeof(struct groupnode), 1,
+				   xdr_groupnode_x_ref))
 			return (false);
 		objp = (freeing) ? next : &((*objp)->gr_next);
 	}
@@ -113,17 +117,17 @@ bool xdr_groups(XDR *xdrs, struct groupnode **objp)
 
 bool xdr_exportnode_x(XDR *xdrs, exportnode *objp)
 {
-#if defined(_LP64) || defined(_KERNEL)
-	register int __attribute__((__unused__)) * buf;
-#else
-	register long __attribute__((__unused__)) * buf;
-#endif
-
 	if (!xdr_dirpath(xdrs, &objp->ex_dir))
 		return (false);
 	if (!xdr_groups(xdrs, &objp->ex_groups))
 		return (false);
 	return (true);
+}
+
+static bool xdr_exportnode_x_ref(XDR *xdrs, void *objp, u_int count)
+{
+	(void)count;
+	return xdr_exportnode_x(xdrs, (exportnode *)objp);
 }
 
 bool xdr_exports(XDR *xdrs, struct exportnode **objp)
@@ -136,6 +140,7 @@ bool xdr_exports(XDR *xdrs, struct exportnode **objp)
 	int freeing;
 	struct exportnode **next = NULL; /* pacify gcc */
 	bool_t more_elements = false; /* yes, bool_t */
+	u_int count = 0;
 
 	assert(xdrs != NULL);
 	assert(objp != NULL);
@@ -155,9 +160,12 @@ bool xdr_exports(XDR *xdrs, struct exportnode **objp)
 		 */
 		if (freeing)
 			next = &((*objp)->ex_next);
+		if (!freeing && xdrs->x_op == XDR_DECODE &&
+		    ++count > XDR_LIST_MAXLEN)
+			return (false);
 		if (!xdr_reference(xdrs, (void **)objp,
-				   (u_int)sizeof(struct exportnode),
-				   (xdrproc_t)xdr_exportnode_x))
+				   (u_int)sizeof(struct exportnode), 1,
+				   xdr_exportnode_x_ref))
 			return (false);
 		objp = (freeing) ? next : &((*objp)->ex_next);
 	}
@@ -165,17 +173,17 @@ bool xdr_exports(XDR *xdrs, struct exportnode **objp)
 
 bool xdr_mountbody_x(XDR *xdrs, mountbody *objp)
 {
-#if defined(_LP64) || defined(_KERNEL)
-	register int __attribute__((__unused__)) * buf;
-#else
-	register long __attribute__((__unused__)) * buf;
-#endif
-
 	if (!xdr_name(xdrs, &objp->ml_hostname))
 		return (false);
 	if (!xdr_dirpath(xdrs, &objp->ml_directory))
 		return (false);
 	return (true);
+}
+
+static bool xdr_mountbody_x_ref(XDR *xdrs, void *objp, u_int count)
+{
+	(void)count;
+	return xdr_mountbody_x(xdrs, (mountbody *)objp);
 }
 
 bool xdr_mountlist(XDR *xdrs, struct mountbody **objp)
@@ -188,6 +196,7 @@ bool xdr_mountlist(XDR *xdrs, struct mountbody **objp)
 	int freeing;
 	struct mountbody **next = NULL; /* pacify gcc */
 	bool_t more_elements = false; /* yes, bool_t */
+	u_int count = 0;
 
 	assert(xdrs != NULL);
 	assert(objp != NULL);
@@ -207,9 +216,12 @@ bool xdr_mountlist(XDR *xdrs, struct mountbody **objp)
 		 */
 		if (freeing)
 			next = &((*objp)->ml_next);
+		if (!freeing && xdrs->x_op == XDR_DECODE &&
+		    ++count > XDR_LIST_MAXLEN)
+			return (false);
 		if (!xdr_reference(xdrs, (void **)objp,
-				   (u_int)sizeof(struct mountbody),
-				   (xdrproc_t)xdr_mountbody_x))
+				   (u_int)sizeof(struct mountbody), 1,
+				   xdr_mountbody_x_ref))
 			return (false);
 		objp = (freeing) ? next : &((*objp)->ml_next);
 	}

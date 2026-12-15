@@ -6566,6 +6566,8 @@ static inline bool xdr_READDIR4args(XDR *xdrs, READDIR4args *objp)
 	return true;
 }
 
+static inline bool xdr_entry4_ref(XDR *xdrs, void *objp, u_int count);
+
 static inline bool xdr_entry4(XDR *xdrs, entry4 *objp)
 {
 	if (!xdr_nfs_cookie4(xdrs, &objp->cookie))
@@ -6574,10 +6576,16 @@ static inline bool xdr_entry4(XDR *xdrs, entry4 *objp)
 		return false;
 	if (!xdr_fattr4(xdrs, &objp->attrs))
 		return false;
-	if (!xdr_pointer(xdrs, (void **)&objp->nextentry, sizeof(entry4),
-			 (xdrproc_t)xdr_entry4))
+	if (!xdr_pointer(xdrs, (void **)&objp->nextentry, sizeof(entry4), 1,
+			 xdr_entry4_ref))
 		return false;
 	return true;
+}
+
+static inline bool xdr_entry4_ref(XDR *xdrs, void *objp, u_int count)
+{
+	(void)count;
+	return xdr_entry4(xdrs, (entry4 *)objp);
 }
 
 static inline bool xdr_dirlist4_encode(XDR *xdrs, dirlist4 *objp)
@@ -6594,8 +6602,8 @@ static inline bool xdr_dirlist4(XDR *xdrs, dirlist4 *objp)
 	if (objp->uio != NULL)
 		return xdr_dirlist4_encode(xdrs, objp);
 
-	if (!xdr_pointer(xdrs, (void **)&objp->entries, sizeof(entry4),
-			 (xdrproc_t)xdr_entry4))
+	if (!xdr_pointer(xdrs, (void **)&objp->entries, sizeof(entry4), 1,
+			 xdr_entry4_ref))
 		return false;
 	if (!inline_xdr_bool(xdrs, &objp->eof))
 		return false;

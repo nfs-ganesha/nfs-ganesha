@@ -110,7 +110,7 @@ typedef struct setaclres setaclres;
 
 extern bool_t xdr_attr3(XDR *, attr3 *);
 extern bool_t xdr_posix_acl_entry(XDR *, posix_acl_entry *);
-extern bool_t xdr_posix_acl(XDR *, posix_acl *);
+extern bool xdr_posix_acl(XDR *, void *, u_int);
 extern bool_t xdr_getaclargs(XDR *, getaclargs *);
 extern bool_t xdr_getaclresok(XDR *, getaclresok *);
 extern bool_t xdr_getaclres(XDR *, getaclres *);

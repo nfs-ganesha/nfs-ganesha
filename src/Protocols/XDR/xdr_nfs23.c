@@ -1340,6 +1340,12 @@ bool xdr_entry3_x(XDR *xdrs, entry3 *objp)
 	return (true);
 }
 
+static bool xdr_entry3_x_ref(XDR *xdrs, void *objp, u_int count)
+{
+	(void)count;
+	return xdr_entry3_x(xdrs, (entry3 *)objp);
+}
+
 /*
  * Handle a *list* of entry3, i.e. the "entries" member of dirlist3.
  *
@@ -1362,6 +1368,7 @@ static bool xdr_entry3_list(XDR *xdrs, struct entry3 **objpp)
 {
 	struct entry3 **ent = objpp;
 	bool_t more_elements; /* yes, bool_t */
+	u_int count = 0;
 
 	assert(xdrs != NULL);
 	assert(objpp != NULL);
@@ -1382,8 +1389,8 @@ static bool xdr_entry3_list(XDR *xdrs, struct entry3 **objpp)
 
 			victim->nextentry = NULL;
 			if (!xdr_reference(xdrs, (void **)&victim,
-					   (u_int)sizeof(struct entry3),
-					   (xdrproc_t)xdr_entry3_x))
+					   (u_int)sizeof(struct entry3), 1,
+					   xdr_entry3_x_ref))
 				return (false);
 			cur = next;
 		}
@@ -1404,9 +1411,11 @@ static bool xdr_entry3_list(XDR *xdrs, struct entry3 **objpp)
 			*ent = NULL;
 			return (true); /* we are done */
 		}
+		if (xdrs->x_op == XDR_DECODE && ++count > XDR_LIST_MAXLEN)
+			return (false);
 		if (!xdr_reference(xdrs, (void **)ent,
-				   (u_int)sizeof(struct entry3),
-				   (xdrproc_t)xdr_entry3_x))
+				   (u_int)sizeof(struct entry3), 1,
+				   xdr_entry3_x_ref))
 			return (false);
 		ent = &((*ent)->nextentry);
 	}
@@ -1544,6 +1553,12 @@ bool xdr_entryplus3_x(XDR *xdrs, entryplus3 *objp)
 	return (true);
 }
 
+static bool xdr_entryplus3_x_ref(XDR *xdrs, void *objp, u_int count)
+{
+	(void)count;
+	return xdr_entryplus3_x(xdrs, (entryplus3 *)objp);
+}
+
 /*
  * The entryplus3 counterpart of xdr_entry3_list(). Same contract, same reason
  * it must not be wrapped in xdr_pointer().
@@ -1552,6 +1567,7 @@ static bool xdr_entryplus3_list(XDR *xdrs, struct entryplus3 **objpp)
 {
 	struct entryplus3 **ent = objpp;
 	bool_t more_elements; /* yes, bool_t */
+	u_int count = 0;
 
 	assert(xdrs != NULL);
 	assert(objpp != NULL);
@@ -1571,8 +1587,8 @@ static bool xdr_entryplus3_list(XDR *xdrs, struct entryplus3 **objpp)
 
 			victim->nextentry = NULL;
 			if (!xdr_reference(xdrs, (void **)&victim,
-					   (u_int)sizeof(struct entryplus3),
-					   (xdrproc_t)xdr_entryplus3_x))
+					   (u_int)sizeof(struct entryplus3), 1,
+					   xdr_entryplus3_x_ref))
 				return (false);
 			cur = next;
 		}
@@ -1593,9 +1609,11 @@ static bool xdr_entryplus3_list(XDR *xdrs, struct entryplus3 **objpp)
 			*ent = NULL;
 			return (true); /* we are done */
 		}
+		if (xdrs->x_op == XDR_DECODE && ++count > XDR_LIST_MAXLEN)
+			return (false);
 		if (!xdr_reference(xdrs, (void **)ent,
-				   (u_int)sizeof(struct entryplus3),
-				   (xdrproc_t)xdr_entryplus3_x))
+				   (u_int)sizeof(struct entryplus3), 1,
+				   xdr_entryplus3_x_ref))
 			return (false);
 		ent = &((*ent)->nextentry);
 	}

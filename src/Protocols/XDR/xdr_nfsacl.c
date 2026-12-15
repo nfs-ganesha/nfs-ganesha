@@ -37,15 +37,79 @@ bool_t xdr_posix_acl_entry(XDR *xdrs, posix_acl_entry *objp)
 	return TRUE;
 }
 
-bool_t xdr_posix_acl(XDR *xdrs, posix_acl *objp)
+/*
+ * xdrref_proc_t for posix_acl: outer_count is acl_access/default_count.
+ * Reject inner count > outer (CVE-2026-147502). Allocation stays in
+ * xdr_reference.
+ *
+ * Must return bool (not bool_t) to match xdrref_proc_t.
+ */
+bool xdr_posix_acl(XDR *xdrs, void *objp, u_int outer_count)
 {
-	if (!xdr_nfs3_uint32(xdrs, &objp->count))
-		return FALSE;
-	if (objp->count > POSIX_ACL_MAX_ENTRIES)
-		return FALSE;
-	if (!xdr_vector(xdrs, (char *)objp->entries, objp->count,
+	posix_acl *acl = (posix_acl *)objp;
+
+	/* ENCODE/FREE: validate in-memory count before touching the stream. */
+	if (xdrs->x_op != XDR_DECODE) {
+		if (acl->count > outer_count)
+			return false;
+		if (acl->count > POSIX_ACL_MAX_ENTRIES)
+			return false;
+	}
+
+	if (!xdr_nfs3_uint32(xdrs, &acl->count))
+		return false;
+
+	/* DECODE: count came from the wire; bound it before xdr_vector. */
+	if (xdrs->x_op == XDR_DECODE) {
+		if (acl->count > outer_count)
+			return false;
+		if (acl->count > POSIX_ACL_MAX_ENTRIES)
+			return false;
+	}
+
+	if (!xdr_vector(xdrs, (char *)acl->entries, acl->count,
 			sizeof(posix_acl_entry),
 			(xdrproc_t)xdr_posix_acl_entry))
+		return false;
+	return true;
+}
+
+/*
+ * Always use xdr_reference so encode and decode match the NFSACL wire
+ * format. No xdr_pointer bool.
+ *
+ * Outer count 0 means no additional ACL bytes. The pointer is NULL when
+ * the outer count is 0, and non-NULL when the outer count is not 0.
+ */
+static bool_t xdr_posix_acl_ref(XDR *xdrs, posix_acl **aclp, u_int outer_count)
+{
+	u_int size;
+
+	if (outer_count > POSIX_ACL_MAX_ENTRIES)
+		return FALSE;
+
+	if (outer_count == 0) {
+		if (xdrs->x_op != XDR_DECODE && *aclp != NULL)
+			return FALSE;
+		if (xdrs->x_op == XDR_FREE && *aclp != NULL) {
+			size = sizeof(posix_acl);
+			if (!xdr_reference(xdrs, (void **)aclp, size,
+					   outer_count, xdr_posix_acl))
+				return FALSE;
+		}
+		*aclp = NULL;
+		return TRUE;
+	}
+
+	if (xdrs->x_op != XDR_DECODE && *aclp == NULL)
+		return FALSE;
+
+	size = sizeof(posix_acl) + outer_count * sizeof(posix_acl_entry);
+	if (!xdr_reference(xdrs, (void **)aclp, size, outer_count,
+			   xdr_posix_acl))
+		return FALSE;
+
+	if (*aclp == NULL)
 		return FALSE;
 	return TRUE;
 }
@@ -67,38 +131,13 @@ bool_t xdr_getaclresok(XDR *xdrs, getaclresok *objp)
 		return FALSE;
 	if (!xdr_nfs3_uint32(xdrs, &objp->acl_access_count))
 		return FALSE;
-	if (objp->acl_access != NULL) {
-		if (!xdr_reference(xdrs, (void **)&objp->acl_access,
-				   sizeof(posix_acl) +
-					   objp->acl_access_count *
-						   sizeof(posix_acl_entry),
-				   (xdrproc_t)xdr_posix_acl))
-			return FALSE;
-	} else {
-		if (!xdr_pointer(xdrs, (void **)&objp->acl_access,
-				 sizeof(posix_acl) +
-					 objp->acl_access_count *
-						 sizeof(posix_acl_entry),
-				 (xdrproc_t)xdr_posix_acl))
-			return FALSE;
-	}
+	if (!xdr_posix_acl_ref(xdrs, &objp->acl_access, objp->acl_access_count))
+		return FALSE;
 	if (!xdr_nfs3_uint32(xdrs, &objp->acl_default_count))
 		return FALSE;
-	if (objp->acl_default != NULL) {
-		if (!xdr_reference(xdrs, (void **)&objp->acl_default,
-				   sizeof(posix_acl) +
-					   objp->acl_default_count *
-						   sizeof(posix_acl_entry),
-				   (xdrproc_t)xdr_posix_acl))
-			return FALSE;
-	} else {
-		if (!xdr_pointer(xdrs, (void **)&objp->acl_default,
-				 sizeof(posix_acl) +
-					 objp->acl_default_count *
-						 sizeof(posix_acl_entry),
-				 (xdrproc_t)xdr_posix_acl))
-			return FALSE;
-	}
+	if (!xdr_posix_acl_ref(xdrs, &objp->acl_default,
+			       objp->acl_default_count))
+		return FALSE;
 	return TRUE;
 }
 
@@ -125,38 +164,13 @@ bool_t xdr_setaclargs(XDR *xdrs, setaclargs *objp)
 		return FALSE;
 	if (!xdr_nfs3_uint32(xdrs, &objp->acl_access_count))
 		return FALSE;
-	if (xdrs->x_op == XDR_DECODE) {
-		if (!xdr_reference(xdrs, (void **)&objp->acl_access,
-				   sizeof(posix_acl) +
-					   objp->acl_access_count *
-						   sizeof(posix_acl_entry),
-				   (xdrproc_t)xdr_posix_acl))
-			return FALSE;
-	} else {
-		if (!xdr_pointer(xdrs, (void **)&objp->acl_access,
-				 sizeof(posix_acl) +
-					 objp->acl_access_count *
-						 sizeof(posix_acl_entry),
-				 (xdrproc_t)xdr_posix_acl))
-			return FALSE;
-	}
+	if (!xdr_posix_acl_ref(xdrs, &objp->acl_access, objp->acl_access_count))
+		return FALSE;
 	if (!xdr_nfs3_uint32(xdrs, &objp->acl_default_count))
 		return FALSE;
-	if (xdrs->x_op == XDR_DECODE) {
-		if (!xdr_reference(xdrs, (void **)&objp->acl_default,
-				   sizeof(posix_acl) +
-					   objp->acl_default_count *
-						   sizeof(posix_acl_entry),
-				   (xdrproc_t)xdr_posix_acl))
-			return FALSE;
-	} else {
-		if (!xdr_pointer(xdrs, (void **)&objp->acl_default,
-				 sizeof(posix_acl) +
-					 objp->acl_default_count *
-						 sizeof(posix_acl_entry),
-				 (xdrproc_t)xdr_posix_acl))
-			return FALSE;
-	}
+	if (!xdr_posix_acl_ref(xdrs, &objp->acl_default,
+			       objp->acl_default_count))
+		return FALSE;
 	return TRUE;
 }
 

@@ -114,6 +114,8 @@ struct nfs_request_lookahead {
 #define XDR_BYTES_MAXLEN (1024 * 1024)
 #define XDR_BYTES_MAXLEN_IO (64 * 1024 * 1024)
 #define XDR_STRING_MAXLEN (8 * 1024)
+/* Max nodes when decoding XDR linked lists via xdr_reference (e.g. READDIR). */
+#define XDR_LIST_MAXLEN (1024 * 1024)
 
 /* Variable length opaque that must not be empty */
 static inline bool xdr_bytes_nonempty(XDR *xdrs, char **cpp, u_int *sizep,
