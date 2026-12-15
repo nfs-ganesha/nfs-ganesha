@@ -694,7 +694,8 @@ static inline void mdcache_lru_clean(mdcache_entry_t *entry)
  * @param[in] entry  Entry to inspect.
  * @return true if at least one chunk has a live reference, false otherwise.
  */
-static inline bool mdcache_has_active_chunks(mdcache_entry_t *entry)
+static inline bool mdcache_dir_has_active_chunks(mdcache_entry_t *entry,
+						 bool *content_lock_held)
 {
 	struct glist_head *glist, *glistn;
 	struct dir_chunk *chunk;
@@ -702,8 +703,17 @@ static inline bool mdcache_has_active_chunks(mdcache_entry_t *entry)
 	if (entry->obj_handle.type != DIRECTORY)
 		return false;
 
+	/* content_lock before inspecting dir chunks; never walk unlocked. */
+	if (pthread_rwlock_trywrlock(&entry->content_lock) != 0) {
+		/* Busy (readdir / chunk reaper / invalidate): defer. */
+		LogDebug(COMPONENT_MDCACHE_LRU,
+			 "Defer reap of dir entry %p: content_lock busy",
+			 entry);
+		return true;
+	}
+
 	if (glist_empty(&entry->fsobj.fsdir.chunks))
-		return false;
+		goto out_defer;
 
 	glist_for_each_safe(glist, glistn, &entry->fsobj.fsdir.chunks) {
 		chunk = glist_entry(glist, struct dir_chunk, chunks);
@@ -716,10 +726,13 @@ static inline bool mdcache_has_active_chunks(mdcache_entry_t *entry)
 				" - skipping to prevent UAF in state_hdl_cleanup ",
 				entry, entry->obj_handle.fileid, chunk,
 				atomic_fetch_int32_t(&chunk->chunk_lru.refcnt));
+			PTHREAD_RWLOCK_unlock(&entry->content_lock);
 			return true;
 		}
 	}
 
+out_defer:
+	*content_lock_held = true;
 	return false;
 }
 
@@ -755,6 +768,7 @@ static inline mdcache_lru_t *lru_reap_impl(enum lru_q_id qid,
 	uint32_t refcnt;
 	cih_latch_t latch;
 	int ix;
+	bool content_lock_held;
 
 	lane = LRU_NEXT(reap_lane);
 	for (ix = 0; ix < (int)lru_n_q_lanes;
@@ -785,7 +799,10 @@ static inline mdcache_lru_t *lru_reap_impl(enum lru_q_id qid,
 
 		QUNLOCK(qlane);
 
-		if (unlikely(refcnt != (LRU_SENTINEL_REFCOUNT + 1))) {
+		content_lock_held = false;
+
+		if (unlikely(refcnt != (LRU_SENTINEL_REFCOUNT + 1)) ||
+		    mdcache_dir_has_active_chunks(entry, &content_lock_held)) {
 			/* can't use it. */
 			mdcache_lru_unref(entry, LRU_TEMP_REF);
 			continue;
@@ -820,10 +837,13 @@ static inline mdcache_lru_t *lru_reap_impl(enum lru_q_id qid,
 			 * pthread_mutex_destroy (state_hdl_cleanup) to crash.
 			 * Defer this entry until all chunk refs are released.
 			 */
-			if ((reap_check && reap_check(entry, reap_check_arg)) ||
-			    mdcache_has_active_chunks(entry)) {
+			if ((reap_check && reap_check(entry, reap_check_arg))) {
 				cih_hash_release(&latch);
 				QUNLOCK(qlane);
+				if (content_lock_held) {
+					PTHREAD_RWLOCK_unlock(
+						&entry->content_lock);
+				}
 				mdcache_lru_unref(entry, LRU_TEMP_REF);
 				continue;
 			}
@@ -840,6 +860,8 @@ static inline mdcache_lru_t *lru_reap_impl(enum lru_q_id qid,
 			entry->lru.qid = LRU_ENTRY_NONE;
 			QUNLOCK(qlane);
 			cih_remove_latched(entry, &latch, CIH_REMOVE_UNLOCK);
+			if (content_lock_held)
+				PTHREAD_RWLOCK_unlock(&entry->content_lock);
 			/* Note, we're not releasing our ref here.
 			 * cih_remove_latched() called
 			 * mdcache_lru_unref(), which released the
@@ -851,6 +873,8 @@ static inline mdcache_lru_t *lru_reap_impl(enum lru_q_id qid,
 		}
 		cih_hash_release(&latch);
 		QUNLOCK(qlane);
+		if (content_lock_held)
+			PTHREAD_RWLOCK_unlock(&entry->content_lock);
 		/* return the ref we took above--unref deals
 		 * correctly with reclaim case */
 		mdcache_lru_unref(entry, LRU_TEMP_REF);
