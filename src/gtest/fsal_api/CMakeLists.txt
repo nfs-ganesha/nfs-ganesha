@@ -258,6 +258,22 @@ set_target_properties(test_read2_latency PROPERTIES COMPILE_FLAGS
   "${UNITTEST_CXX_FLAGS}")
 
 
+if(USE_FSAL_VFS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(test_odirect test_odirect.cc)
+  add_sanitizers(test_odirect)
+  target_link_libraries(test_odirect
+    ganesha_nfsd
+    ${LIBTIRPC_LIBRARIES}
+    ${UNITTEST_LIBS}
+    ${LTTNG_LIBRARIES}
+    ${LTTNG_CTL_LIBRARIES}
+    ${GPERFTOOLS_LIBRARIES}
+    )
+  set_target_properties(test_odirect PROPERTIES COMPILE_FLAGS
+    "${UNITTEST_CXX_FLAGS}")
+endif()
+
+
 set(test_open2_latency_SRCS
   test_open2_latency.cc
   )
